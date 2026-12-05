@@ -1,6 +1,24 @@
 # Changelog
 
-# Changelog
+## 1.11.0 - 2026-12-05
+
+Patch 12.1.7 (Echoes of the Worldcore, live 2026-12-01/02) took secret-value support on `C_Intl` back down to seven helpers and obfuscated the server and spawn IDs in creature, vehicle, pet and gameobject GUIDs. This release makes 12.1.7 the default surface. `--patch=12.1.5` and older produce the same output as 1.10.3.
+
+### Added
+
+- **`--patch=12.1.7`, and it is the new default.** `PATCHES` gains `12.1.7`, `PATCH_INTERFACES` maps `120107` and up to it, and the Action's `patch` input defaults to it. Forever ids still read as 12.1.5 under `--patch=auto`.
+- **12.1.7 `C_Intl` lockdown (WSL006).** A secret passed to any `C_Intl` call outside `ToUpper`, `ToLower`, `ToTitle`, `FoldCase`, `Normalize`, `FormatNumber` and `Transliterate` reports WSL006, naming the patch. That covers `CompareStrings`, `IsNormalized` and `GetDisplayName`, which 1.10.3 passed silently. The allowlist is applied in code as well as read from the snapshot, so `--patch=12.1.7` holds against an older `--snapshot` and `--patch=12.1.5` keeps 12.1.5's answer against the new one. WSL022 is unchanged.
+- **WSL024** (warning, 12.1.7): reading a realm, server or spawn ID out of a non-player GUID. It follows `UnitGUID()` through locals, aliases and table fields into `strsplit('-', ...)` / `string.split`, `select(k, strsplit(...))`, a `{strsplit(...)}` table read with `t[n]`, and `string.match` / `strmatch` / `guid:match` patterns, and fires on fields 2, 3, 4 and 7. `player`, `party*` and `raid*` tokens are exempt, and the NPC ID (field 6) and unit type (field 1) are never flagged. It stays a warning because the obfuscated values are still stable within a session. Guards do not silence it, and it applies to Forever targets.
+
+### Changed
+
+- Refreshed `data/api-snapshot.json` from `Gethe/wow-ui-source@12.1.7` (build 71319, commit `440c243e`): 10,674 functions, 779 structures, 21 `SecretReturns`, 336 conditionally secret. Beyond `C_Intl`, the build moved `C_Spell.IsSpellCrowdControl` and the assisted-combat action bar queries to `AllowedWhenUntainted`, made `GetFrameStrata` conditionally secret, and added the `ScriptedInput` aspect to `FocusEnter`/`FocusExit`/`MouseDown`/`MouseUp` and `QueryTimerDuration` to `StatusBar:GetTimerDuration`. WSL006 and WSL007 pick those up through the snapshot. The two new aspects have no rule yet, for the same reason the 12.1.5 texture aspects do not.
+- CI runs a 12.1.7 acceptance step on the worked example.
+
+### Measured
+
+- On the README's 12-addon corpus (1,997 files) the 12.1.7 default reports 386 errors and 122 warnings, identical to 12.1.5, and every pinned surface matches 1.10.3 exactly. Current HEADs plus OmniCC and Dominos (2,090 files) report nothing from either 12.1.7 change.
+- The first draft of WSL024 reported four findings on that corpus and all four were wrong: `select(6, strsplit("-", guid))` inside an expression (KkthnxUI, SpartanUI twice) and `{strsplit("-", guid)}` read back with `split[6]` (Details' LibOpenRaid). All three read the NPC ID. Each idiom is now a negative test, along with parameter and loop-variable shadowing and `select('#', ...)`.
 
 ## 1.10.3 - 2026-11-03
 
