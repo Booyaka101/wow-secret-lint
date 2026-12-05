@@ -2,7 +2,7 @@
 
 Static analysis for World of Warcraft **retail** addons. It maps where your Lua touches Blizzard's secret-value API, and hard-fails your build on the things Blizzard documents as certain to break.
 
-Patch 12.0 introduced [secret values](https://warcraft.wiki.gg/wiki/Secret_Values). A lot of the API now hands your addon a value you are allowed to store, pass around and print, but not to do arithmetic on, compare, index, call, or measure with `#`. Patch 12.1 (Curse of Ula'tek, live 2026-08-11) [widened that surface enormously](https://warcraft.wiki.gg/wiki/Patch_12.1.0/API_changes): every `UnitAura` API returns full secrets or nil while auras are secret, seventeen unit identity APIs joined them, and the new AuraButton/AuraContainer frames carry forbidden aspects. Patch 12.1.5 [added two more forbidden aspects and closed the cooldown APIs](https://warcraft.wiki.gg/wiki/Patch_12.1.5/API_changes), and its build 69952 let secret text into most of `C_Intl`. When tainted code does something disallowed, the wiki is blunt about the result:
+Patch 12.0 introduced [secret values](https://warcraft.wiki.gg/wiki/Secret_Values). A lot of the API now hands your addon a value you are allowed to store, pass around and print, but not to do arithmetic on, compare, index, call, or measure with `#`. Patch 12.1 (Curse of Ula'tek, live 2026-08-11) [widened that surface enormously](https://warcraft.wiki.gg/wiki/Patch_12.1.0/API_changes): every `UnitAura` API returns full secrets or nil while auras are secret, seventeen unit identity APIs joined them, and the new AuraButton/AuraContainer frames carry forbidden aspects. Patch 12.1.5 [added two more forbidden aspects and closed the cooldown APIs](https://warcraft.wiki.gg/wiki/Patch_12.1.5/API_changes), and its build 69952 let secret text into most of `C_Intl`. Patch 12.1.7 (Echoes of the Worldcore, live 2026-12-01/02) [narrowed `C_Intl` back down to seven formatting/case helpers and obfuscated server and spawn IDs in non-player GUIDs](https://warcraft.wiki.gg/wiki/Patch_12.1.7/API_changes). When tainted code does something disallowed, the wiki is blunt about the result:
 
 > When an operation that is not allowed is performed, the result will be an **immediate** Lua error.
 
@@ -134,6 +134,33 @@ $ npx wow-secret-lint --patch=auto ./OldAddon    # ## Interface: 120100
 0 errors, 0 warnings
 ```
 
+### The 12.1.7 surface
+
+Patch 12.1.7 revoked secret-value support from most `C_Intl` APIs (including `CompareStrings`, `IsNormalized`, and `GetDisplayName`) while keeping seven helpers (`ToUpper`, `ToLower`, `ToTitle`, `FoldCase`, `Normalize`, `FormatNumber`, and `Transliterate`), and replaced server and spawn IDs in creature, vehicle, pet, and gameobject GUIDs with session-only obfuscated values.
+
+`Core/Intl.lua`:
+
+```lua
+local name = UnitSpellTargetName('target')
+local upper = C_Intl.ToUpper(name)
+local cmp = C_Intl.CompareStrings(name, 'Boss')
+```
+
+`Core/Guid.lua`:
+
+```lua
+local _, _, _, realmId = strsplit('-', UnitGUID('target'))
+```
+
+```
+$ npx wow-secret-lint test/fixtures/worked-example-1217
+test/fixtures/worked-example-1217/Core/Guid.lua:1:26  warning  WSL024  parsing a realm or server ID from UnitGUID('target') with strsplit() returns obfuscated values in Patch 12.1.7+ for creature, vehicle, pet, and gameobject GUIDs (only player, party, and raid GUIDs keep real realm IDs)
+test/fixtures/worked-example-1217/Core/Intl.lua:3:35  warning  WSL006  secret value passed to C_Intl.CompareStrings(), where Patch 12.1.7 removed secret-value support from C_Intl.CompareStrings (only ToUpper, ToLower, ToTitle, FoldCase, Normalize, FormatNumber, Transliterate accept secrets): 'name' derives from UnitSpellTargetName() (SecretReturns=true)
+0 errors, 2 warnings
+```
+
+Under `--patch=12.1.5` the same addon reports `0 errors, 0 warnings`. Note that `UnitName()` is in the conditional tier (`SecretWhenUnitNameIdentityRestricted`), so passing `UnitName('target')` to `C_Intl.CompareStrings` reports `WSL006` when `--conditional=warn` (or `error`) is enabled.
+
 ### Gating CI on new findings only
 
 Nine of the twelve addons measured below fail CI on the default settings, some with over a hundred findings. Nobody adopts a linter that way. Record what is there today and gate on what is new:
@@ -196,7 +223,7 @@ Inputs:
 | Input | Default | Description |
 | --- | --- | --- |
 | `path` | `.` | addon folder, `.toc`, or `.lua`. Several allowed, space separated |
-| `patch` | `12.1.5` | patch surface to check; an older value pins that rule set, `auto` reads the addon `.toc` |
+| `patch` | `12.1.7` | patch surface to check; an older value pins that rule set, `auto` reads the addon `.toc` |
 | `baseline` | `""` | path to a file written with `--write-baseline`; only findings not in it are reported |
 | `args` | `""` | extra CLI arguments, e.g. `--conditional=warn --disable=WSL011` |
 | `format` | `github` | `github`, `stylish`, or `json` |
@@ -250,6 +277,7 @@ Every rule maps to one sentence Blizzard publishes. `wow-secret-lint --rules` pr
 | WSL021 | error | 12.1.5: `SetCooldown`/`Clear` on a cooldown frame Blizzard protects |
 | WSL022 | warning | 12.1.5: secret text passed to `C_Intl.Transliterate` with a `Null` or `Remove` transliterator |
 | WSL023 | error | 12.0: `HookScript`/`SetScript` for a tooltip script the Midnight rewrite removed |
+| WSL024 | warning | 12.1.7: parsing a realm or server ID from a creature, vehicle, pet, or gameobject GUID returns obfuscated values |
 
 WSL008 comes from the [12.0.0 API changes](https://warcraft.wiki.gg/wiki/Patch_12.0.0/API_changes): *"COMBAT_LOG_EVENT and COMBAT_LOG_EVENT_UNFILTERED will error when trying to register them."* Use `COMBAT_LOG_EVENT_INTERNAL_UNFILTERED` or the `C_CombatLog` namespace.
 
@@ -324,6 +352,14 @@ The same build added two forbidden aspects with no rule behind them: `SetTexture
 
 Two more 12.1.5 notes change behaviour without leaving anything a static check can pin down. *"Castbar IDs are now unique per unit token, preventing addons from using them to compare units"*, so `castBarID` from `UnitCastingInfo("target")` no longer equals the one from `UnitCastingInfo("focus")` for the same caster. And *"The C_Intl.FindStringMatches and C_Intl.FindBreaks APIs now return 1-based indices"*, so code that added 1 to those byte offsets is now off by one. The snapshot documents neither, and a rule would have to guess which comparison or which `+ 1` was meant. In the corpus, Dominos, LittleWigs and Details' castbar compare a `castBarID` only against one stored for the same unit, which still works, and nothing calls either `C_Intl` function. Check those by hand if your addon relies on them.
 
+### The 12.1.7 rules in detail
+
+**C_Intl secret-value restriction (WSL006).** In 12.1.7, Blizzard reverted `SecretArguments` from `"AllowedWhenTainted"` back to `"AllowedWhenUntainted"` on every `C_Intl` function with arguments except seven: `ToUpper`, `ToLower`, `ToTitle`, `FoldCase`, `Normalize`, `FormatNumber`, and `Transliterate`. Under `--patch=12.1.7`, passing a non-container secret to any other `C_Intl` function (such as `CompareStrings`, `IsNormalized`, or `GetDisplayName`) reports `WSL006`, while `C_Intl.Transliterate` keeps `WSL022` unchanged. Under `--patch=12.1.5`, `CompareStrings` and its 12.1.5 peers remain allowed while `CreateLocaleContext` still reports `WSL006`.
+
+**WSL024** covers the 12.1.7 (and Forever 1.60.1) GUID obfuscation: *"The server ID and spawn ID portions of cast, creature, vehicle, pet, and game object GUIDs have been replaced with obfuscated values."* When a value from `UnitGUID(arg)` flows into `strsplit('-', guid)`, `string.split('-', guid)`, `select(k, strsplit(...))`, a table built as `{strsplit('-', guid)}` and then indexed, or `string.match` / `strmatch` / `guid:match` extracting realm, server, or spawn fields (fields 2, 3, 4, or 7), it emits a warning. Guaranteed player-only tokens (`'player'`, `'party*'`, `'raid*'`) are exempt, and extracting only the unit type (field 1) or NPC ID (field 6, e.g. `local _, _, _, _, _, npcId = strsplit('-', guid)`) stays quiet. Because non-player GUIDs are obfuscated even outside combat when `issecretvalue(guid)` is false, `issecretvalue` guards do not clear `WSL024`, and it stays active for both retail and Forever targets.
+
+It is a warning rather than an error because the obfuscated values *"are stable and unique within the current client session"*. Code that only uses a spawn ID to tell two mobs apart in the same session keeps working. What breaks is comparing the value with another client, saving it, or decoding it, which is exactly what layer detection and server-ID lookups did. WSL024 follows a GUID only from `UnitGUID()` in the same file: a GUID that arrives as a function parameter, from the combat log, or from another file is not tracked.
+
 ### What it will never flag
 
 The wiki has an explicit allowed list, and flagging any of it is a false positive that gets a linter uninstalled. Each of these has a passing negative test in `test/`:
@@ -384,31 +420,38 @@ That is [BtWLoadouts#67](https://github.com/Breeni/BtWLoadouts/issues/67), reduc
 
 ## Measured on real addons
 
-Run against 12 real retail addons (BigWigs, LittleWigs, DBM, WeakAuras, Details, SpartanUI, KkthnxUI, oUF, Bartender4, Premade Groups Filter, BtWLoadouts, AdvancedInterfaceOptions), 1,997 Lua files reachable from a retail `.toc`:
+Run against 12 real retail addons (BigWigs, LittleWigs, DBM, WeakAuras, Details, SpartanUI, KkthnxUI, oUF, Bartender4, Premade Groups Filter, BtWLoadouts, AdvancedInterfaceOptions), 1,997 Lua files reachable from a retail `.toc`. Re-measured with 1.11.0 on 2026-12-05:
 
 | Mode | Errors | Warnings | Addons that would fail CI |
 | --- | --- | --- | --- |
-| `--patch=12.1.5` (default) | 379 | 126 | 9 of 12 |
-| `--patch=12.1` | 379 | 126 | 9 of 12 |
-| `--patch=12.1 --strict` | 490 | 15 | 9 of 12 |
+| `--patch=12.1.7` (default) | 386 | 122 | 9 of 12 |
+| `--patch=12.1.7 --strict` | 497 | 11 | 9 of 12 |
+| `--patch=12.1.5` | 386 | 122 | 9 of 12 |
+| `--patch=12.1` | 386 | 122 | 9 of 12 |
 | `--patch=12.0` | 20 | 95 | 3 of 12 |
 | `--patch=12.0 --strict` | 111 | 4 | 5 of 12 |
+
+Every row below `12.1.7` is identical to what 1.10.3 reports on the same files, so moving the snapshot to 12.1.7 changed nothing for an addon pinned to an older surface. The 1.10.x rows were higher than the 1.9 numbers this table used to show because of pcall taint propagation and WSL023, not because of any snapshot.
 
 `--patch` pins the rules, not the documentation they read. On the 1.7.0 snapshot the two `12.0` rows were identical to what v1.2.0 reported and the `12.1` rows to what v1.4.2 reported. Build 69952 then documented `C_PvP.GetArenaOpponentSpec` with `SecretReturns = true`, which the legacy `GetArenaOpponentSpec` global resolves to (the notes: *"The GetArenaOpponentSpec API now returns secrets."*), and that one change is the whole difference in every row: four new WSL009 warnings in oUF's arena preparation code and its copies in KkthnxUI and SpartanUI, plus a `specID > 0` comparison in SpartanUI's `oUF_PVPSpecIcons.lua`. Nothing went away, and the `C_Intl` change moved no number, because no addon here passes a secret into `C_Intl`. Everything above the `12.0` rows is the 12.1 surface landing, concentrated exactly where the [PTR forum thread](https://us.forums.blizzard.com/en/wow/t/minicc-and-similar-addons-might-be-partially-broken-in-121/2310937) predicted breakage:
 
 | Rule | Count | Where |
 | --- | --- | --- |
-| WSL012 | 148 | Details' aura scanning (80), SpartanUI (56), oUF classpower and its copy in KkthnxUI (5 each) |
-| WSL013 | 169 | DBM's class-keyed tables, BigWigs, and role checks across most of the corpus |
+| WSL012 | 168 | Details' aura scanning (80), SpartanUI (78), oUF classpower and its copy in KkthnxUI (5 each) |
+| WSL013 | 155 | DBM's class-keyed tables (68), BigWigs (33), and role checks across most of the corpus |
 | WSL018 | 36 | SpartanUI (18), Details (13), BigWigs (4), KkthnxUI (1) |
 | WSL014 | 10 | mostly `GetInventorySlotInfo`, plus `GetInspectSpecialization`, `GetWeaponEnchantInfo` and SpartanUI's `UIParentLoadAddOn` |
 | WSL016 | 3 | oUF `privateauras.lua:133` and both copies vendored into KkthnxUI and SpartanUI |
 | WSL017 | 0 | no addon in the corpus uses AuraContainers yet; exercised by fixtures |
 | WSL019-WSL022 | 0 | see below |
+| WSL023 | 1 | BtWLoadouts hooking `OnTooltipSetItem` |
+| WSL024 | 0 | see below |
 
 Two numbers are worth reading together. **DBM and BigWigs report no WSL012 at all**, because both already wrap every aura lookup in an `issecretvalue` guard and the analysis credits that idiom. **BigWigs still has four WSL018 findings**, because guarding the result does not help when the call itself is what errors. That pair is the honest summary of where the ecosystem is: the careful addons did the guard work, and the guard work is not enough.
 
 The 12.1.5 rules report **nothing** on this corpus (WSL022 measured on 2026-09-26, the rest on 2026-09-07), and nothing on a second pass on 2026-09-07 over each addon's current HEAD plus OmniCC, Dominos and Blizzard's own interface code: 4,218 more files, zero findings. Cross-file widget typing and metatable-hook awareness, both added in 1.6.0, changed no number in either pass. Four days after the patch, no addon in reach has adopted the Pandemic animation APIs, and none of them drives Blizzard's action-button cooldowns in a way a static reader can see. OmniCC gets closest and is the honest limit of the rule: it hooks `SetCooldown` on `getmetatable(ActionButton1Cooldown).__index` and dispatches through a proxy with the method name as a string, so the frame is never named at the call site. WSL021 sees a protected cooldown only where the file names one.
+
+The 12.1.7 surface also reports **nothing** on this corpus, nor on the current HEADs of the same addons plus OmniCC and Dominos (2,090 files). No addon in reach passes a secret into one of the `C_Intl` functions 12.1.7 closed. And every addon that splits a `UnitGUID()` reads the NPC ID, field 6, which 12.1.7 left alone: `select(6, strsplit("-", guid))` in SpartanUI, KkthnxUI and WeakAuras, `local split = {strsplit("-", guid)}` followed by `split[6]` in Details' LibOpenRaid. The first draft of WSL024 flagged four of those and was wrong on all four; each idiom is now a negative test. DBM's `GetCIDFromGUID` binds field 3 too, but only reads it for player GUIDs, whose realm ID is real. The one place in the corpus that does read an obfuscated field is Details' `pack.lua`, `select(7, strsplit("-", actor.serial))` on a combat-log GUID, which WSL024 does not follow (see the limits below). It uses the spawn ID only within the session, which is still stable there.
 
 A sample of the WSL012/WSL013 findings across every affected repo was read against its source by hand; each one performs an operation the 12.1 notes document as disallowed, on a value those notes document as secret, with no guard in scope. The pre-12.1 findings are unchanged from v1.2.0, where all 110 strict findings were read by hand.
 
@@ -438,7 +481,8 @@ Settling it needs someone to run a flagged line in game and watch what happens, 
 ```
 --format=<stylish|json|github>  output format (default: stylish)
 --game=<retail|classic>         classic has no secret values and exits 0 immediately
---patch=<12.0|12.1|12.1.5|auto> patch surface the built-in rules check (default: 12.1.5);
+--patch=<12.0|12.1|12.1.5|12.1.7|auto>
+                                patch surface the built-in rules check (default: 12.1.7);
                                 an older value pins that rule set, auto reads the addon .toc
 --strict                        raise SecretReturns findings from warning to error
 --conditional=<off|warn|error>  conditionally secret APIs (default: off)
@@ -458,7 +502,7 @@ Settling it needs someone to run a flagged line in game and watch what happens, 
 
 ## Where the data comes from
 
-`data/api-snapshot.json` is built from Blizzard's generated API documentation, mirrored at [Gethe/wow-ui-source](https://github.com/Gethe/wow-ui-source). The current snapshot is patch **12.1.5, build 69952**, rebuilt from that mirror's `12.1.5` tag, and carries **10,242 documented functions and 760 structures**: 21 with `SecretReturns = true`, 316 conditionally secret, and per-field `NeverSecret` markers on 20 structures. It also carries the widget markers the 12.1.5 rules read, `ChecksForbiddenAspects` and `IsProtectedFunction`, keyed by widget system because method names collide across widget types, and the preconditions Blizzard documents under `Predicates`, which is where WSL022 finds `TransliteratorAllowed`.
+`data/api-snapshot.json` is built from Blizzard's generated API documentation, mirrored at [Gethe/wow-ui-source](https://github.com/Gethe/wow-ui-source). The current snapshot is patch **12.1.7, build 71319**, rebuilt from that mirror's `12.1.7` tag, and carries **10,674 documented functions and 779 structures**: 21 with `SecretReturns = true`, 336 conditionally secret, and per-field `NeverSecret` markers on 20 structures. It also carries the widget markers the 12.1.5 rules read, `ChecksForbiddenAspects` and `IsProtectedFunction`, keyed by widget system because method names collide across widget types, and the preconditions Blizzard documents under `Predicates`, which is where WSL022 finds `TransliteratorAllowed`.
 
 A snapshot refresh with no new rule in it still changes results, because WSL006 and WSL007 consult the snapshot before they fire. 1.7.0 shipped the first 12.1.5 PTR build, 69594, where every `C_Intl` function said `SecretArguments = "AllowedWhenUntainted"`. Build 69952 moved 25 of them to `AllowedWhenTainted`, so an addon that upper-cases a secret name was being failed for something the client allows. Run against the 1.7.0 snapshot, then the current one:
 
@@ -483,7 +527,7 @@ Every count on this page comes out of the snapshot itself:
 
 ```bash
 node -p "const s=require('./data/api-snapshot.json'); [s.patch, s.build, s.functionCount, s.structureCount, s.secretReturnCount, s.conditionalCount, s.annotatedStructureCount].join(' ')"
-12.1.5 69952 10242 760 21 316 20
+12.1.7 71319 10674 779 21 336 20
 ```
 
 It is parsed with `luaparse`, not regexed, so nested tables and multi-line entries cannot skew it. Rebuild it any time:
@@ -529,7 +573,7 @@ The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot:
 npm test
 ```
 
-292 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
+358 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the 12.1.7 `C_Intl` allowlist and `WSL024` GUID parsing specs (`test/patch1217.test.mjs`, `test/fixtures/worked-example-1217/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
 
 | Fixture | Issue |
 | --- | --- |

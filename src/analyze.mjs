@@ -51,6 +51,13 @@ import {
   isProtectedTemplate,
   TRANSLITERATOR_PRECONDITION,
   refusedTransliterator,
+  C_INTL_1217_SECRET_ALLOWED,
+  C_INTL_1217_ALLOWED_LIST,
+  isPlayerOnlyUnitToken,
+  GUID_SPLIT_CALLS,
+  GUID_MATCH_CALLS,
+  GUID_OBFUSCATED_FIELDS,
+  guidMatchCapturesRealm,
 } from './rules.mjs';
 import { foreverHas } from './forever.mjs';
 
@@ -78,6 +85,7 @@ class Scope {
   constructor(parent = null) {
     this.parent = parent;
     this.vars = new Map();
+    this.guids = new Map(); // name -> UnitGUID origin, kept on the scope that declares the name
   }
   declare(name, taint) {
     this.vars.set(name, taint ?? null);
@@ -93,6 +101,15 @@ class Scope {
   set(name, taint) {
     const s = this.lookupScope(name);
     (s ?? this).vars.set(name, taint ?? null);
+  }
+  guid(name) {
+    const s = this.lookupScope(name);
+    return s ? s.guids.get(name) : undefined;
+  }
+  setGuid(name, origin) {
+    const s = this.lookupScope(name) ?? this;
+    if (origin) s.guids.set(name, origin);
+    else s.guids.delete(name);
   }
 }
 
@@ -124,6 +141,7 @@ class Analyzer {
     this.analysedWithTaint = new Set();
     this.patch121 = patchAtLeast(options.patch, '12.1');
     this.patch1215 = patchAtLeast(options.patch, '12.1.5');
+    this.patch1217 = patchAtLeast(options.patch, '12.1.7');
     this.forever = options.flavour === 'forever';
     this.widgetOf = new Map(); // dotted path -> widget kind, e.g. 'AuraButton', 'ProtectedCooldown'
     this.tableFields = new Map(); // dotted path -> Map(fieldName -> key node)
@@ -134,6 +152,8 @@ class Analyzer {
     this.hookedHandlers = new Set(); // function nodes hooksecurefunc installs on the Cooldown widget type
     this.hookedHandlerNames = new Set(); // the same, by dotted name, for handlers defined out of line
     this.stringConst = new Map(); // dotted path -> its string value, for `local PLAYER = "player"`
+    this.fieldGuids = new Map(); // dotted path -> UnitGUID(...) origin for non-player GUID tracking
+    this.handledGuidCalls = new WeakSet(); // CallExpression nodes already checked in assignment/select context
     this.guardArgDepth = 0; // > 0 while evaluating the arguments of a guard or scrubber call
     this.fileLocals = new Set(); // every name declared local anywhere in this file
     this.nsLocal = null; // the local holding the addon's private table: `local _, ns = ...`
@@ -748,6 +768,25 @@ class Analyzer {
   assignment(stmt, scope, isLocal) {
     const targets = stmt.variables;
     const inits = stmt.init || [];
+    const splitTables = new Map(); // init index -> `{strsplit('-', guid)}` record
+    if (this.patch1217 && inits.length) {
+      inits.forEach((init, i) => {
+        const table = this.guidSplitTable(init, scope);
+        if (table) splitTables.set(i, table);
+      });
+      const last = inits[inits.length - 1];
+      if (last && (last.type === 'CallExpression' || last.type === 'StringCallExpression')) {
+        const targetNames = targets
+          .slice(inits.length - 1)
+          .map((t) => (t.type === 'Identifier' ? t.name : this.pathOf(t) ?? '<field>'));
+        const callee = this.calleeName(last);
+        if (callee && !callee.method && callee.name === 'select' && last.type === 'CallExpression') {
+          this.checkSelectGuidSplit(last.arguments, scope, targetNames);
+        } else {
+          this.checkGuidCall(last, scope, targetNames);
+        }
+      }
+    }
     for (const init of inits) if (init.type !== 'FunctionDeclaration') this.evaluate(init, scope);
 
     // Indexed assignment onto a secret is itself a violation.
@@ -805,6 +844,19 @@ class Analyzer {
           if (taint) this.fieldTaint.set(path, taint);
           else this.fieldTaint.delete(path);
           this.cleared.delete(path);
+        }
+      }
+      if (this.patch1217) {
+        const init = i < inits.length ? inits[i] : null;
+        const guidOrigin = splitTables.get(i) ?? (init && init.type !== 'FunctionDeclaration' ? this.guidOriginOf(init, scope) : null);
+        if (target.type === 'Identifier') {
+          scope.setGuid(target.name, guidOrigin);
+        } else {
+          const path = this.pathOf(target);
+          if (path) {
+            if (guidOrigin) this.fieldGuids.set(path, guidOrigin);
+            else this.fieldGuids.delete(path);
+          }
         }
       }
       if (this.patch121) this.trackPatchState(target, i < inits.length ? inits[i] : null, scope);
@@ -915,6 +967,10 @@ class Analyzer {
               taint: keyTaint,
             });
           }
+          if (this.patch1217 && node.index.type === 'NumericLiteral' && GUID_OBFUSCATED_FIELDS.has(node.index.value)) {
+            const table = this.guidRecordOf(node.base, scope);
+            if (table && typeof table === 'object') this.reportGuid(node, table.origin, table.via);
+          }
         }
         return;
       }
@@ -972,6 +1028,9 @@ class Analyzer {
     // AddAuraGroup and friends hand an AuraButton to their initializeFrame callback, so tag
     // that parameter before the callback body is analysed, and untag it afterwards.
     const buttonParams = this.patch121 ? this.tagInitializeFrameParams(callee, args) : [];
+    if (this.patch1217 && callee && !callee.method && callee.name === 'select') {
+      this.checkSelectGuidSplit(args, scope);
+    }
     // `issecretvalue(aura.name)` indexes the aura in order to test it; that read is the
     // guard idiom DBM and BigWigs ship, not a violation.
     const guardCall =
@@ -983,6 +1042,7 @@ class Analyzer {
 
     if (!callee) return;
     const name = callee.name;
+    if (this.patch1217) this.checkGuidCall(node, scope, null);
 
     // WSL008: registering a combat-log event errors on registration in 12.0.
     if (name === 'RegisterEvent' || name === 'RegisterUnitEvent') {
@@ -1065,17 +1125,40 @@ class Analyzer {
     }
 
     const entry = callee.method ? null : this.apiEntry(name);
-    if (entry) {
-      if (this.patch121) this.checkRenamedStructFields(entry, args);
-      if (this.patch1215) this.checkTransliterator(entry, name, args, argTaints);
-      const sa = entry.secretArguments;
+    const intlMethod = !callee.method
+      ? name.startsWith('C_Intl.')
+        ? name.slice(7)
+        : entry && entry.viaNamespace === 'C_Intl'
+          ? name
+          : null
+      : null;
+    if (entry || (this.patch1217 && intlMethod !== null && !this.localFns.has(name))) {
+      if (entry && this.patch121) this.checkRenamedStructFields(entry, args);
+      if (entry && this.patch1215) this.checkTransliterator(entry, name, args, argTaints);
+      let sa = entry ? entry.secretArguments : null;
+      if (intlMethod !== null && !this.localFns.has(name)) {
+        if (this.patch1217) {
+          if (C_INTL_1217_SECRET_ALLOWED.has(intlMethod)) sa = 'AllowedWhenTainted';
+          else if (sa !== 'NotAllowed') sa = 'AllowedWhenUntainted';
+        } else if (this.patch1215 && intlMethod !== 'CreateLocaleContext') {
+          if (sa === 'AllowedWhenUntainted') sa = 'AllowedWhenTainted';
+        }
+      }
+      const intl1217Removed =
+        this.patch1217 &&
+        intlMethod !== null &&
+        intlMethod !== 'CreateLocaleContext' &&
+        !C_INTL_1217_SECRET_ALLOWED.has(intlMethod);
       for (let i = 0; i < args.length; i++) {
         const t = argTaints[i];
         if (!t || t.container) continue;
         if (sa === 'NotAllowed') {
           this.report('WSL006', args[i], `secret value passed to ${name}(), which is documented SecretArguments = "NotAllowed": ${this.describe(t)}`, { taint: t });
         } else if (sa === 'AllowedWhenUntainted') {
-          this.report('WSL006', args[i], `secret value passed to ${name}(), which is documented SecretArguments = "AllowedWhenUntainted" and addon code is always tainted: ${this.describe(t)}`, { taint: t });
+          const why = intl1217Removed
+            ? `where Patch 12.1.7 removed secret-value support from C_Intl.${intlMethod} (only ${C_INTL_1217_ALLOWED_LIST} accept secrets)`
+            : `which is documented SecretArguments = "AllowedWhenUntainted" and addon code is always tainted`;
+          this.report('WSL006', args[i], `secret value passed to ${name}(), ${why}: ${this.describe(t)}`, { taint: t });
         } else {
           this.markUse(t, true);
         }
@@ -1326,6 +1409,132 @@ class Analyzer {
       `${name}() refuses the ${refused} transliterator ('${id}') for secret text from tainted code and returns ` +
         `nothing (${TRANSLITERATOR_PRECONDITION}, FailureMode ${pre.failureMode ?? 'ReturnNothing'}): ${this.describe(t)}`,
       { taint: t }
+    );
+  }
+
+  // ----------------------------------------------------------- patch 12.1.7 checks
+
+  /**
+   * Non-player GUID origin when an expression comes from UnitGUID(arg) without a guaranteed
+   * player-only token ('player', 'party*', 'raid*'), or from a local/field holding one.
+   */
+  guidOriginOf(node, scope) {
+    if (!node) return null;
+    if (node.type === 'Identifier' || node.type === 'MemberExpression' || node.type === 'IndexExpression') {
+      const record = this.guidRecordOf(node, scope);
+      return typeof record === 'string' ? record : null;
+    }
+    if (node.type === 'LogicalExpression') {
+      return this.guidOriginOf(node.left, scope) ?? this.guidOriginOf(node.right, scope);
+    }
+    if (node.type === 'CallExpression' || node.type === 'StringCallExpression') {
+      const callee = this.calleeName(node);
+      if (!callee || callee.method || callee.name !== 'UnitGUID' || this.localFns.has('UnitGUID')) return null;
+      const args = node.type === 'CallExpression' ? node.arguments : [node.argument];
+      const unit = this.constString(args[0]);
+      if (unit !== null && isPlayerOnlyUnitToken(unit)) return null;
+      return unit !== null ? `UnitGUID('${unit}')` : 'UnitGUID()';
+    }
+    return null;
+  }
+
+  /**
+   * What a local or field holds: a GUID origin string, or `{ origin, via }` for a table built as
+   * `{strsplit('-', guid)}`.
+   */
+  guidRecordOf(node, scope) {
+    if (node.type === 'Identifier') return scope.guid(node.name) ?? this.fieldGuids.get(node.name) ?? null;
+    const path = this.pathOf(node);
+    return path ? this.fieldGuids.get(path) ?? null : null;
+  }
+
+  /**
+   * `{strsplit('-', guid)}` reads no field by itself, only the `t[n]` that follow do, so the split
+   * is claimed here and the table is tracked instead.
+   */
+  guidSplitTable(init, scope) {
+    if (!init || init.type !== 'TableConstructorExpression' || init.fields.length !== 1) return null;
+    const field = init.fields[0];
+    if (field.type !== 'TableValue' || field.value.type !== 'CallExpression') return null;
+    const call = field.value;
+    const callee = this.calleeName(call);
+    if (!callee || callee.method || !GUID_SPLIT_CALLS.has(callee.name) || this.localFns.has(callee.name)) return null;
+    const delim = this.constString(call.arguments[0]);
+    const origin = delim !== null && delim.includes('-') ? this.guidOriginOf(call.arguments[1], scope) : null;
+    if (!origin) return null;
+    this.handledGuidCalls.add(call);
+    return { origin, via: callee.name };
+  }
+
+  /**
+   * `select(k, strsplit('-', guid))` hands back field k onward. In an assignment the targets say
+   * which of those are kept; anywhere else it is the pick-one-field idiom, and wrapping it in
+   * parentheses (as `tonumber((select(6, ...)))` must) keeps only field k. `select('#', ...)`
+   * only counts the fields.
+   */
+  checkSelectGuidSplit(args, scope, targetNames = null) {
+    const inner = args[1];
+    if (!inner || inner.type !== 'CallExpression') return;
+    const innerCallee = this.calleeName(inner);
+    if (!innerCallee || innerCallee.method || !GUID_SPLIT_CALLS.has(innerCallee.name)) return;
+    if (this.constString(args[0]) === '#') {
+      this.handledGuidCalls.add(inner);
+      return;
+    }
+    if (!args[0] || args[0].type !== 'NumericLiteral') return;
+    const k = args[0].value;
+    if (!Number.isInteger(k) || k < 1) return;
+    this.checkGuidCall(inner, scope, [...Array(k - 1).fill('_'), ...(targetNames ?? ['selected'])]);
+  }
+
+  /**
+   * WSL024: non-player UnitGUID() flowing into strsplit('-', guid) or string.match/guid:match
+   * extracting realm/server/spawn fields obfuscated in 12.1.7+.
+   */
+  checkGuidCall(node, scope, targetNames) {
+    if (!node || (node.type !== 'CallExpression' && node.type !== 'StringCallExpression')) return;
+    if (this.handledGuidCalls.has(node)) return;
+    const callee = this.calleeName(node);
+    if (!callee) return;
+    const args = node.type === 'CallExpression' ? node.arguments || [] : [node.argument];
+
+    let origin = null;
+    let label = callee.name;
+
+    if (!callee.method && GUID_SPLIT_CALLS.has(callee.name) && !this.localFns.has(callee.name)) {
+      const delim = this.constString(args[0]);
+      if (delim === null || !delim.includes('-')) return;
+      origin = this.guidOriginOf(args[1], scope);
+      if (!origin) return;
+      if (targetNames !== null) this.handledGuidCalls.add(node);
+      const readsObfuscated =
+        !targetNames ||
+        targetNames.some((name, idx) => name !== '_' && GUID_OBFUSCATED_FIELDS.has(idx + 1));
+      if (!readsObfuscated) return;
+    } else {
+      const isMethodMatch = callee.method && callee.name === 'match';
+      const isFuncMatch = !callee.method && GUID_MATCH_CALLS.has(callee.name) && !this.localFns.has(callee.name);
+      if (!isMethodMatch && !isFuncMatch) return;
+
+      const guidNode = isMethodMatch ? node.base && node.base.base : args[0];
+      const patNode = isMethodMatch ? args[0] : args[1];
+      origin = this.guidOriginOf(guidNode, scope);
+      if (!origin) return;
+      const pattern = this.constString(patNode);
+      if (pattern === null) return;
+      if (targetNames !== null) this.handledGuidCalls.add(node);
+      if (!guidMatchCapturesRealm(pattern, targetNames)) return;
+      if (isMethodMatch) label = 'match';
+    }
+
+    this.reportGuid(node, origin, label);
+  }
+
+  reportGuid(node, origin, via) {
+    this.report(
+      'WSL024',
+      node,
+      `parsing a realm or server ID from ${origin} with ${via}() returns obfuscated values in Patch 12.1.7+ for creature, vehicle, pet, and gameobject GUIDs (only player, party, and raid GUIDs keep real realm IDs)`
     );
   }
 

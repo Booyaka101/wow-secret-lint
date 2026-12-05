@@ -24,8 +24,8 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
  * @param {string} target       path to an addon folder, a .toc, or a .lua file
  * @param {object} options
  * @param {'retail'|'classic'} options.game
- * @param {'12.0'|'12.1'|'12.1.5'|'auto'} options.patch  which patch surface the built-in rules check
- *   (default 12.1.5; 'auto' reads the addon's own .toc Interface number)
+ * @param {'12.0'|'12.1'|'12.1.5'|'12.1.7'|'auto'} options.patch  which patch surface the built-in rules check
+ *   (default 12.1.7; 'auto' reads the addon's own .toc Interface number)
  * @param {'warn'|'error'|'off'} options.conditional  how to treat conditionally secret APIs
  * @param {string[]} options.disable  rule ids to silence
  * @param {string[]} options.secretGuards  extra is-secret wrapper names, e.g. IsSecret

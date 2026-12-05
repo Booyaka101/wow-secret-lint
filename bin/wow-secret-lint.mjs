@@ -22,8 +22,8 @@ Usage:
 Options:
   --format=<stylish|json|github>  output format (default: stylish)
   --game=<retail|classic>         classic has no secret values and exits 0 immediately
-  --patch=<12.0|12.1|12.1.5|auto> which patch surface the built-in rules check
-                                  (default: 12.1.5). An older value pins the rule set for
+  --patch=<12.0|12.1|12.1.5|12.1.7|auto> which patch surface the built-in rules check
+                                  (default: 12.1.7). An older value pins the rule set for
                                   addons still targeting an older client, byte for byte;
                                   auto reads the addon's own .toc Interface number
   --strict                        raise SecretReturns findings from warning to error.

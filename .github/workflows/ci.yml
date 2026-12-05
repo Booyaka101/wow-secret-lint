@@ -39,6 +39,16 @@ jobs:
           console.log(r.stdout.trim())"
       - name: Acceptance - patch 12.1 pins the pre-12.1.5 surface
         run: node bin/wow-secret-lint.mjs --patch=12.1 test/fixtures/worked-example-1215
+      - name: Acceptance - 12.1.7 C_Intl lockdown and GUID obfuscation warn
+        run: >
+          node -e "const r=require('child_process').spawnSync(process.execPath,
+          ['bin/wow-secret-lint.mjs','--format=json','test/fixtures/worked-example-1217'],{encoding:'utf8'});
+          const ids=JSON.parse(r.stdout).findings.map(f=>f.ruleId).sort().join(',');
+          if(ids!=='WSL006,WSL024')throw new Error('expected WSL006,WSL024, got '+ids);
+          const old=require('child_process').spawnSync(process.execPath,
+          ['bin/wow-secret-lint.mjs','--patch=12.1.5','test/fixtures/worked-example-1217'],{encoding:'utf8'});
+          if(old.stdout.trim()!=='0 errors, 0 warnings')throw new Error('12.1.5 not clean: '+old.stdout);
+          console.log(ids)"
       - name: Acceptance - snapshot has real Blizzard data
         run: >
           node -e "const s=require('./data/api-snapshot.json');

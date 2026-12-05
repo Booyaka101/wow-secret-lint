@@ -96,7 +96,7 @@ describe('baseline files', () => {
       expect(wrote.stdout).toMatch(/8 errors, 0 warnings/);
       const recorded = JSON.parse(await readFile(path, 'utf8'));
       expect(recorded.entries.every((e) => e.file === 'test/fixtures/rules/every-rule.lua')).toBe(true);
-      expect(recorded.patch).toBe('12.1.5');
+      expect(recorded.patch).toBe('12.1.7');
 
       const clean = await run(['--strict', `--baseline=${path}`, EVERY]);
       expect(clean.code).toBe(0);
