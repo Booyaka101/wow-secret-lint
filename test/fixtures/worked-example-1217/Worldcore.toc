@@ -1,0 +1,6 @@
+## Interface: 120107
+## Title: Worldcore Worked Example
+## Notes: Worked example for the patch 12.1.7 C_Intl and GUID rules.
+
+Core/Intl.lua
+Core/Guid.lua

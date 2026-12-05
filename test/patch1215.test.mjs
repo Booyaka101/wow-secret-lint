@@ -421,18 +421,21 @@ describe('12.1.5 cooldown hooks', () => {
 
 describe('patch surface helpers', () => {
   it('orders the surfaces', () => {
-    expect(PATCHES).toEqual(['12.0', '12.1', '12.1.5']);
-    expect(DEFAULT_PATCH).toBe('12.1.5');
+    expect(PATCHES).toEqual(['12.0', '12.1', '12.1.5', '12.1.7']);
+    expect(DEFAULT_PATCH).toBe('12.1.7');
+    expect(patchAtLeast('12.1.7', '12.1.5')).toBe(true);
     expect(patchAtLeast('12.1.5', '12.1')).toBe(true);
     expect(patchAtLeast('12.1', '12.1.5')).toBe(false);
     expect(patchAtLeast('12.1', '12.1')).toBe(true);
     expect(patchAtLeast('12.0', '12.1')).toBe(false);
-    expect(patchList()).toBe('12.0, 12.1 or 12.1.5');
+    expect(patchList()).toBe('12.0, 12.1, 12.1.5 or 12.1.7');
   });
 
   it('maps a .toc Interface number onto a surface', () => {
+    expect(patchForInterface(120107)).toBe('12.1.7');
+    expect(patchForInterface(120200)).toBe('12.1.7');
+    expect(patchForInterface(120106)).toBe('12.1.5');
     expect(patchForInterface(120105)).toBe('12.1.5');
-    expect(patchForInterface(120200)).toBe('12.1.5');
     expect(patchForInterface(120104)).toBe('12.1');
     expect(patchForInterface(120100)).toBe('12.1');
     expect(patchForInterface(120007)).toBe('12.0');
@@ -485,12 +488,12 @@ describe('the --patch flag at 12.1.5', () => {
 
   it('says so when auto has no .toc to read', async () => {
     const r = await run(['--patch=auto', 'test/fixtures/rules-1215/wsl019-violating.lua']);
-    expect(r.stdout).toMatch(/no \.toc Interface number to read, checking the 12\.1\.5 surface/);
+    expect(r.stdout).toMatch(/no \.toc Interface number to read, checking the 12\.1\.7 surface/);
   });
 
   it('rejects an unknown patch value and names auto', async () => {
     const r = await run(['--patch=12.2', 'test/fixtures/clean']);
-    expect(r.stderr).toMatch(/unknown --patch "12\.2" \(expected 12\.0, 12\.1 or 12\.1\.5, or auto\)/);
+    expect(r.stderr).toMatch(/unknown --patch "12\.2" \(expected 12\.0, 12\.1, 12\.1\.5 or 12\.1\.7, or auto\)/);
     expect(r.code).toBe(2);
   });
 });

@@ -313,10 +313,10 @@ describe('vendored snapshot', () => {
     expect(api.structures.LfgSearchResultData.fields.activityIDs.neverSecret).toBeUndefined();
   });
 
-  it('is the 12.1.5 documentation, with the markers the 12.1.5 rules read', async () => {
+  it('is the 12.1.7 documentation, with the markers the 12.1.5 and 12.1.7 rules read', async () => {
     const api = await loadSnapshot();
-    expect(api.patch).toBe('12.1.5');
-    expect(api.build).toBeGreaterThanOrEqual(69952);
+    expect(api.patch).toBe('12.1.7');
+    expect(api.build).toBeGreaterThanOrEqual(71319);
     expect(api.widgets.SimpleAnimGroupAPI.IsPlaying.aspects).toContainEqual({
       aspect: 'QueryAnimationProgress',
       argument: 'self',
@@ -331,12 +331,15 @@ describe('vendored snapshot', () => {
     }
   });
 
-  // Build 69952 moved C_Intl to AllowedWhenTainted, except the calls that set a locale.
-  it('carries the build 69952 C_Intl surface and its precondition', async () => {
+  // Patch 12.1.7 narrowed C_Intl secret arguments to the seven case/normalization/formatting helpers.
+  it('carries the 12.1.7 C_Intl surface and its precondition', async () => {
     const api = await loadSnapshot();
-    expect(api.functions['C_Intl.ToUpper'].secretArguments).toBe('AllowedWhenTainted');
-    expect(api.functions['C_Intl.Transliterate'].secretArguments).toBe('AllowedWhenTainted');
-    expect(api.functions['C_Intl.CreateLocaleContext'].secretArguments).toBe('AllowedWhenUntainted');
+    for (const allowed of ['ToUpper', 'ToLower', 'ToTitle', 'FoldCase', 'Normalize', 'FormatNumber', 'Transliterate']) {
+      expect(api.functions[`C_Intl.${allowed}`].secretArguments, allowed).toBe('AllowedWhenTainted');
+    }
+    for (const blocked of ['CompareStrings', 'IsNormalized', 'GetDisplayName', 'CreateLocaleContext']) {
+      expect(api.functions[`C_Intl.${blocked}`].secretArguments, blocked).toBe('AllowedWhenUntainted');
+    }
     expect(api.functions['C_Intl.Transliterate'].preconditions).toEqual(['TransliteratorAllowed']);
     expect(api.preconditions.TransliteratorAllowed).toEqual({
       failureMode: 'ReturnNothing',

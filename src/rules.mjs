@@ -7,20 +7,22 @@ const WIKI = 'https://warcraft.wiki.gg/wiki/Secret_Values';
 const PATCH = 'https://warcraft.wiki.gg/wiki/Patch_12.0.0/API_changes';
 const PATCH121 = 'https://warcraft.wiki.gg/wiki/Patch_12.1.0/API_changes';
 const PATCH1215 = 'https://warcraft.wiki.gg/wiki/Patch_12.1.5/API_changes';
+const PATCH1217 = 'https://warcraft.wiki.gg/wiki/Patch_12.1.7/API_changes';
 
-export const PATCHES = ['12.0', '12.1', '12.1.5'];
-export const DEFAULT_PATCH = '12.1.5';
+export const PATCHES = ['12.0', '12.1', '12.1.5', '12.1.7'];
+export const DEFAULT_PATCH = '12.1.7';
 
-/** "12.0, 12.1 or 12.1.5", for error messages and help text. */
+/** "12.0, 12.1, 12.1.5 or 12.1.7", for error messages and help text. */
 export function patchList(patches = PATCHES) {
   return patches.length < 2 ? patches.join('') : `${patches.slice(0, -1).join(', ')} or ${patches.at(-1)}`;
 }
 
 /**
- * The lowest retail Interface number each surface applies from: 12.1.5 stamps .toc files
- * 120105, 12.1.0 stamps 120100, and everything below that is the 12.0 surface.
+ * The lowest retail Interface number each surface applies from: 12.1.7 stamps .toc files
+ * 120107, 12.1.5 stamps 120105, 12.1.0 stamps 120100, and everything below that is 12.0.
  */
 export const PATCH_INTERFACES = [
+  ['12.1.7', 120107],
   ['12.1.5', 120105],
   ['12.1', 120100],
   ['12.0', 0],
@@ -166,6 +168,12 @@ export const RULES = {
     summary: 'HookScript/SetScript for a widget script removed with the Midnight tooltip rewrite',
     source:
       'Live crash on the Forever client (Midnight): GameTooltip:HookScript("OnTooltipSetUnit", ...) errors because the 12.0 tooltip rewrite removed the OnTooltipSet* script family, deprecated since 10.0.2 in favour of TooltipDataProcessor/TooltipDataManager. WhyHidden v0.3.3 proves the guard: HasScript returns false for the missing script, so the hook is skipped at runtime. Flagged only when the call is not inside a matching HasScript guard.',
+  },
+  WSL024: {
+    severity: 'warning',
+    patch: '12.1.7',
+    summary: 'parsing a realm or server ID from a creature, vehicle, pet, or gameobject GUID returns obfuscated values in 12.1.7+',
+    source: `${PATCH1217} : "The server ID and spawn ID portions of cast, creature, vehicle, pet, and game object GUIDs have been replaced with obfuscated values."`,
   },
 };
 
@@ -602,6 +610,110 @@ export function refusedTransliterator(id) {
 export const COOLDOWN_SUGGESTION =
   'drive your own Cooldown frame instead, or leave the protected one to Blizzard';
 export const HOOK_SUGGESTION = 'return early when self:IsProtected(), or call it on a Cooldown frame of your own';
+
+// ----------------------------------------------------------- patch 12.1.7 surface
+
+/**
+ * The seven C_Intl helpers that kept SecretArguments = "AllowedWhenTainted" in Patch 12.1.7.
+ * All other C_Intl functions taking arguments reverted to "AllowedWhenUntainted".
+ */
+export const C_INTL_1217_SECRET_ALLOWED = new Set([
+  'ToUpper',
+  'ToLower',
+  'ToTitle',
+  'FoldCase',
+  'Normalize',
+  'FormatNumber',
+  'Transliterate',
+]);
+
+export const C_INTL_1217_ALLOWED_LIST = [...C_INTL_1217_SECRET_ALLOWED].join(', ');
+
+/** Unit tokens whose UnitGUID() is always a player GUID (never creature, vehicle, pet, or gameobject). */
+const GUID_PLAYER_ONLY_UNIT = /^(?:player|party(?:[1-4])?|raid(?:[1-9]|[1-3]\d|40)?)$/i;
+
+export function isPlayerOnlyUnitToken(token) {
+  return typeof token === 'string' && GUID_PLAYER_ONLY_UNIT.test(token);
+}
+
+export const GUID_SPLIT_CALLS = new Set(['strsplit', 'string.split']);
+export const GUID_MATCH_CALLS = new Set(['string.match', 'strmatch']);
+
+/** 1-based GUID hyphen fields carrying realm/server or spawn IDs obfuscated in 12.1.7+. */
+export const GUID_OBFUSCATED_FIELDS = new Set([2, 3, 4, 7]);
+
+const GUID_ANCHORED_PREFIX = /^(?:\^|(?:Creature|Vehicle|Pet|GameObject|Cast|Player)%-)/;
+
+/**
+ * True when a Lua pattern passed to string.match/guid:match captures realm/server/spawn fields
+ * across '-' separators (field #2..#4 or #7, or multiple '-' captures not discarded to '_').
+ */
+export function guidMatchCapturesRealm(pattern, targetNames = null) {
+  const pat = String(pattern);
+  const captures = [];
+  let segment = 1;
+  let inClass = false;
+  let depth = 0;
+
+  for (let i = 0; i < pat.length; i++) {
+    const ch = pat[i];
+    if (inClass) {
+      if (ch === '%' && i + 1 < pat.length) i += 1;
+      else if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '%' && pat[i + 1] === '-') {
+      segment += 1;
+      if (depth > 0 && captures.length) captures[captures.length - 1].endSeg = segment;
+      i += 1;
+      continue;
+    }
+    if (ch === '%') {
+      i += 1;
+      continue;
+    }
+    if (ch === '-' && i > 0 && pat[i - 1] === ')') {
+      segment += 1;
+      if (depth > 0 && captures.length) captures[captures.length - 1].endSeg = segment;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      if (pat[i + 1] === '^') i += 1;
+      if (pat[i + 1] === ']') i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      if (pat[i + 1] === ')') {
+        i += 1;
+        continue;
+      }
+      if (depth === 0) captures.push({ startSeg: segment, endSeg: segment });
+      depth += 1;
+    } else if (ch === ')' && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && captures.length) captures[captures.length - 1].endSeg = segment;
+    }
+  }
+
+  if (!captures.length) return false;
+  const anchored = GUID_ANCHORED_PREFIX.test(pat);
+  const hasHyphen = segment > 1;
+  if (!hasHyphen && !anchored) return false;
+
+  const overlapsObfuscated = (c) => {
+    for (let s = c.startSeg; s <= c.endSeg; s++) {
+      if (GUID_OBFUSCATED_FIELDS.has(s)) return true;
+    }
+    return false;
+  };
+  const kept = (idx) => !targetNames || (idx < targetNames.length && targetNames[idx] !== '_');
+
+  if (anchored || (captures.length >= 2 && hasHyphen)) {
+    return captures.some((c, i) => overlapsObfuscated(c) && kept(i));
+  }
+  return captures.some((c, i) => c.endSeg > c.startSeg && kept(i));
+}
 
 /**
  * Decide how a boolean test on a secret should be reported.
