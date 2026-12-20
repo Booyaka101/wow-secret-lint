@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.0 - 2026-12-20
+
+### Added
+
+- **2-pass `.toc`-ordered cross-file taint and effect summaries (`src/summaries.mjs`, `src/analyze.mjs`, `src/index.mjs`).** Taint now crosses `.toc` files through globals, `_G[...]`, and the addon private table (`local _, ns = ...` / `local ns = select(2, ...)`), with a bounded lattice (`none < conditional < secret`) resolving cross-file return taint, runtime event-handler fields, parametric return flows, and unguarded parameter sink effects while preserving `.toc` load order and local shadowing isolation.
+- **Empirical `--probe-matrix=<path>` ingestion (`src/probe-matrix.mjs`, `bin/wow-secret-lint.mjs`).** Consumes `schemaVersion: 1` JSON snapshots exported by `whyhidden` (`/whh probe export`) so empirical `issecretvalue()` observations can confirm, promote, or downgrade static API entries without mutating the cached vendored snapshot.
+
 ## 1.11.0 - 2026-12-05
 
 Patch 12.1.7 (Echoes of the Worldcore, live 2026-12-01/02) took secret-value support on `C_Intl` back down to seven helpers and obfuscated the server and spawn IDs in creature, vehicle, pet and gameobject GUIDs. This release makes 12.1.7 the default surface. `--patch=12.1.5` and older produce the same output as 1.10.3.
