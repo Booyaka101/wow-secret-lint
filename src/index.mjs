@@ -1,9 +1,10 @@
 // Public API and the lint driver that ties .toc discovery, analysis and reporting together.
 
 import { readFileSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { relative, resolve, dirname } from 'node:path';
 import { analyzeSource, analyzeAst, analyzeXml, parseLua } from './analyze.mjs';
+import { autofixSource, buildUnifiedDiff, createSimVerifier, FIXABLE_RULES } from './autofix.mjs';
 import { loadSnapshot } from './apidata.mjs';
 import { loadProbeMatrix, applyProbeMatrix } from './probe-matrix.mjs';
 import { joinTaint, solveSummaries } from './summaries.mjs';
@@ -12,6 +13,7 @@ import { DEFAULT_PATCH, patchForInterface } from './rules.mjs';
 
 export { RULES, RULE_IDS, PATCHES, DEFAULT_PATCH, patchForInterface } from './rules.mjs';
 export { analyzeSource, analyzeAst, analyzeXml, parseLua } from './analyze.mjs';
+export { autofixSource, buildUnifiedDiff, createSimVerifier, FIXABLE_RULES } from './autofix.mjs';
 export { loadSnapshot, refreshSnapshot, writeSnapshot, extractFile, buildIndex, SNAPSHOT_PATH } from './apidata.mjs';
 export { loadProbeMatrix, parseProbeMatrix, summarizeProbeMatrix, applyProbeMatrix, PROBE_SCHEMA_VERSION } from './probe-matrix.mjs';
 export { joinTaint, taintRank, solveSummaries } from './summaries.mjs';
@@ -38,7 +40,7 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
  * @param {string} options.snapshotPath
  * @param {string} options.cwd  paths in the report are made relative to this
  */
-export async function lint(target, options = {}) {
+async function prepareTarget(target, options = {}, { ranges = false } = {}) {
   const cwd = options.cwd ?? process.cwd();
   const game = options.game ?? 'retail';
   const result = {
@@ -56,7 +58,7 @@ export async function lint(target, options = {}) {
 
   if (game === 'classic') {
     result.warningsBeforeLint.push('classic has no secret values; nothing to check');
-    return result;
+    return { done: true, result };
   }
 
   let api = await loadSnapshot(options.snapshotPath);
@@ -168,12 +170,7 @@ export async function lint(target, options = {}) {
     flavour: result.flavour,
   };
 
-  // Parse each file once in .toc load order, then run a 2-pass cross-file analysis:
-  //   Pass 1 extracts cross-file field/global taints and function summaries (returns,
-  //     param-to-return flows, and param sink/escape effects) and solves them to a
-  //     bounded lattice fixpoint.
-  //   Pass 2 runs full diagnostics in .toc load order using both incremental load-order
-  //     widgets/top-level fields and converged addon-wide function/runtime summaries.
+  // Parse each file once in .toc load order, then run Pass 1 cross-file summary extraction.
   const parsedFiles = [];
   for (const file of files) {
     let source;
@@ -184,12 +181,12 @@ export async function lint(target, options = {}) {
       continue;
     }
     result.filesScanned += 1;
-    const { ast, parseError } = parseLua(source.replace(/^\uFEFF/, ''), file.relative);
+    const { ast, parseError } = parseLua(source.replace(/^\uFEFF/, ''), file.relative, { ranges });
     if (parseError) {
       result.parseErrors.push(parseError);
       continue;
     }
-    parsedFiles.push({ file, ast });
+    parsedFiles.push({ file, source, ast });
   }
 
   const runtimeFields = new Map();
@@ -216,6 +213,36 @@ export async function lint(target, options = {}) {
     solveSummaries(fnSummaries, runtimeFields);
   }
 
+  return {
+    done: false,
+    result,
+    api,
+    analyzeOptions,
+    parsedFiles,
+    xmlFiles,
+    runtimeFields,
+    fnSummaries,
+    addonDir: info.isDirectory() ? abs : dirname(abs),
+  };
+}
+
+async function scanXmlFiles(xmlFiles, analyzeOptions, result) {
+  for (const file of xmlFiles) {
+    let source;
+    try {
+      source = await readFile(file.absolute, 'utf8');
+    } catch {
+      continue; // a missing .xml is already reported by .toc resolution
+    }
+    result.findings.push(...analyzeXml(source.replace(/^\uFEFF/, ''), file.relative, analyzeOptions));
+  }
+}
+
+export async function lint(target, options = {}) {
+  const prep = await prepareTarget(target, options);
+  if (prep.done) return prep.result;
+  const { result, api, analyzeOptions, parsedFiles, xmlFiles, runtimeFields, fnSummaries } = prep;
+
   const widgets = new Map();
   const topFields = new Map();
   for (const { file, ast } of parsedFiles) {
@@ -233,17 +260,92 @@ export async function lint(target, options = {}) {
     }
   }
 
-  for (const file of xmlFiles) {
-    let source;
-    try {
-      source = await readFile(file.absolute, 'utf8');
-    } catch {
-      continue; // a missing .xml is already reported by .toc resolution
-    }
-    result.findings.push(...analyzeXml(source.replace(/^﻿/, ''), file.relative, analyzeOptions));
+  await scanXmlFiles(xmlFiles, analyzeOptions, result);
+  result.findings.sort(byLocation);
+  return result;
+}
+
+/**
+ * Synthesize, verify in a closed loop, and optionally write autofixes for a target.
+ * Never writes unverified edits; when `options.dryRun` is true, no files are modified.
+ */
+export async function autofix(target, options = {}) {
+  const dryRun = options.dryRun === true;
+  const prep = await prepareTarget(target, options, { ranges: true });
+  if (prep.done) {
+    prep.result.autofix = {
+      dryRun,
+      appliedCount: 0,
+      rejectedCount: 0,
+      skippedCount: 0,
+      filesChanged: 0,
+      filesWritten: 0,
+      files: [],
+    };
+    return prep.result;
+  }
+  const { result, api, analyzeOptions, parsedFiles, xmlFiles, runtimeFields, fnSummaries, addonDir } = prep;
+
+  let verifyHarness = options.verifyHarness ?? null;
+  if (!verifyHarness && options.simPath) {
+    verifyHarness = createSimVerifier({ simPath: options.simPath, addonDir });
   }
 
+  const widgets = new Map();
+  const topFields = new Map();
+  const afSummary = {
+    dryRun,
+    appliedCount: 0,
+    rejectedCount: 0,
+    skippedCount: 0,
+    filesChanged: 0,
+    filesWritten: 0,
+    files: [],
+  };
+
+  for (const { file, source } of parsedFiles) {
+    const fixed = await autofixSource(source, file.relative, api, {
+      ...analyzeOptions,
+      imports: widgets,
+      importedFields: topFields,
+      runtimeFields,
+      importedFns: fnSummaries,
+      verifyHarness,
+      absolutePath: file.absolute,
+      synthesizer: options.synthesizer,
+    });
+    if (!dryRun && fixed.changed && fixed.applied.length > 0) {
+      await writeFile(file.absolute, fixed.patchedSource, 'utf8');
+      fixed.written = true;
+      afSummary.filesWritten += 1;
+    }
+    if (fixed.changed) afSummary.filesChanged += 1;
+    afSummary.appliedCount += fixed.applied.length;
+    afSummary.rejectedCount += fixed.rejected.length;
+    afSummary.skippedCount += fixed.skipped.length;
+    if (fixed.changed || fixed.applied.length || fixed.rejected.length || fixed.skipped.length) {
+      afSummary.files.push({
+        file: fixed.file,
+        changed: fixed.changed,
+        written: fixed.written,
+        beforeCount: fixed.beforeCount,
+        afterCount: fixed.afterCount,
+        applied: fixed.applied,
+        rejected: fixed.rejected,
+        skipped: fixed.skipped,
+        diff: fixed.diff,
+      });
+    }
+    result.findings.push(...fixed.findings);
+    for (const [path, kind] of fixed.exports) widgets.set(path, kind);
+    for (const [path, taint] of fixed.fieldExports) {
+      topFields.set(path, joinTaint(topFields.get(path), taint));
+    }
+  }
+
+  await scanXmlFiles(xmlFiles, analyzeOptions, result);
   result.findings.sort(byLocation);
+  result.autofix = afSummary;
   return result;
 }
 
@@ -254,8 +356,7 @@ export function byLocation(a, b) {
   );
 }
 
-/** Lint several targets and merge them into one result. Shared by the CLI and the Action. */
-export async function lintPaths(paths, options = {}) {
+async function runOnPaths(paths, options, runner) {
   const merged = {
     version: VERSION,
     patch: options.patch ?? DEFAULT_PATCH,
@@ -267,7 +368,7 @@ export async function lintPaths(paths, options = {}) {
     snapshot: {},
   };
   for (const target of paths) {
-    const result = await lint(target, options);
+    const result = await runner(target, options);
     merged.patch = result.patch;
     merged.flavour = result.flavour;
     merged.snapshot = result.snapshot;
@@ -276,9 +377,38 @@ export async function lintPaths(paths, options = {}) {
     merged.findings.push(...result.findings);
     merged.parseErrors.push(...result.parseErrors);
     merged.warningsBeforeLint.push(...result.warningsBeforeLint);
+    if (result.autofix) {
+      if (!merged.autofix) {
+        merged.autofix = {
+          dryRun: result.autofix.dryRun,
+          appliedCount: 0,
+          rejectedCount: 0,
+          skippedCount: 0,
+          filesChanged: 0,
+          filesWritten: 0,
+          files: [],
+        };
+      }
+      merged.autofix.appliedCount += result.autofix.appliedCount;
+      merged.autofix.rejectedCount += result.autofix.rejectedCount;
+      merged.autofix.skippedCount += result.autofix.skippedCount;
+      merged.autofix.filesChanged += result.autofix.filesChanged;
+      merged.autofix.filesWritten += result.autofix.filesWritten;
+      merged.autofix.files.push(...result.autofix.files);
+    }
   }
   merged.findings.sort(byLocation);
   return merged;
+}
+
+/** Lint several targets and merge them into one result. Shared by the CLI and the Action. */
+export async function lintPaths(paths, options = {}) {
+  return runOnPaths(paths, options, lint);
+}
+
+/** Autofix several targets and merge them into one result. */
+export async function autofixPaths(paths, options = {}) {
+  return runOnPaths(paths, options, autofix);
 }
 
 async function filesFromToc(tocPath, result, cwd, xmlFiles = [], interfaces = []) {

@@ -4,7 +4,7 @@
 // Exit codes: 0 clean, 1 findings at error severity, 2 parse error or usage/runtime failure.
 
 import process from 'node:process';
-import { lintPaths, VERSION } from '../src/index.mjs';
+import { autofixPaths, lintPaths, VERSION } from '../src/index.mjs';
 import { format, FORMATS, counts } from '../src/report.mjs';
 import { refreshSnapshot, writeSnapshot, loadSnapshot, SNAPSHOT_PATH, DEFAULT_REF } from '../src/apidata.mjs';
 import { applyBaselineFile, writeBaseline } from '../src/baseline.mjs';
@@ -45,6 +45,12 @@ Options:
   --snapshot=<path>               use a different API snapshot
   --probe-matrix=<path>           ingest a WhyHidden /whh probe JSON snapshot so live
                                   C_Secrets observations override/augment static API tables
+  --fix                           synthesize and verify safe issecretvalue() guards and
+                                  C_CurveUtil rewrites, writing only verified edits to disk
+  --fix-dry-run                   synthesize and verify fixes without modifying files,
+                                  printing unified diffs and verification results
+  --verify-sim=<path>             optional path to wow-addon-sim.mjs used as an extra
+                                  closed-loop runtime verification gate for --fix
   --refresh                       rebuild the vendored API snapshot from the public mirror
                                   (the only command that uses the network)
   --refresh-ref=<ref>             branch or tag of the mirror to rebuild from
@@ -79,6 +85,9 @@ function parseArgs(argv) {
     writeBaseline: undefined,
     snapshot: undefined,
     probeMatrix: undefined,
+    fix: false,
+    fixDryRun: false,
+    verifySim: undefined,
     refresh: false,
     refreshRef: DEFAULT_REF,
     force: false,
@@ -99,6 +108,9 @@ function parseArgs(argv) {
     else if (arg === '--force') opts.force = true;
     else if (arg === '--rules') opts.rules = true;
     else if (arg === '--strict') opts.strict = true;
+    else if (arg === '--fix') opts.fix = true;
+    else if (arg === '--fix-dry-run') opts.fixDryRun = true;
+    else if (arg.startsWith('--verify-sim')) opts.verifySim = value(arg, argv, () => i++);
     else if (arg.startsWith('--format')) opts.format = value(arg, argv, () => i++);
     else if (arg.startsWith('--game')) opts.game = value(arg, argv, () => i++);
     else if (arg.startsWith('--patch')) opts.patch = value(arg, argv, () => i++);
@@ -209,6 +221,7 @@ async function main() {
   }
   if (Number.isNaN(opts.maxWarnings)) fail('--max-warnings needs a number');
   if (opts.baseline && opts.writeBaseline) fail('use either --baseline or --write-baseline, not both');
+  if (opts.fix && opts.fixDryRun) fail('use either --fix or --fix-dry-run, not both');
   if (!opts.paths.length) {
     process.stderr.write(`wow-secret-lint: no path given\n\n${USAGE}`);
     process.exit(2);
@@ -230,18 +243,27 @@ async function main() {
   }
 
   let merged;
+  const runOpts = {
+    game: opts.game,
+    patch: opts.patch,
+    conditional: opts.conditional,
+    strict: opts.strict,
+    disable: opts.disable,
+    secretGuards: opts.secretGuards,
+    accessGuards: opts.accessGuards,
+    snapshotPath: opts.snapshot,
+    probeMatrixPath: opts.probeMatrix,
+  };
   try {
-    merged = await lintPaths(opts.paths, {
-      game: opts.game,
-      patch: opts.patch,
-      conditional: opts.conditional,
-      strict: opts.strict,
-      disable: opts.disable,
-      secretGuards: opts.secretGuards,
-      accessGuards: opts.accessGuards,
-      snapshotPath: opts.snapshot,
-      probeMatrixPath: opts.probeMatrix,
-    });
+    if (opts.fix || opts.fixDryRun) {
+      merged = await autofixPaths(opts.paths, {
+        ...runOpts,
+        dryRun: opts.fixDryRun,
+        simPath: opts.verifySim,
+      });
+    } else {
+      merged = await lintPaths(opts.paths, runOpts);
+    }
   } catch (err) {
     fail(err.message);
   }

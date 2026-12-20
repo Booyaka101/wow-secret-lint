@@ -2294,8 +2294,8 @@ export function analyzeXml(source, filePath, options = {}) {
 }
 
 /** Parse Lua source once (Lua 5.1 with 5.2 fallback for semicolon-after-break). */
-export function parseLua(source, filePath = '<memory>') {
-  const parseOptions = { locations: true, ranges: false, comments: false, scope: false };
+export function parseLua(source, filePath = '<memory>', { ranges = false } = {}) {
+  const parseOptions = { locations: true, ranges, comments: false, scope: false };
   try {
     return { ast: luaparse.parse(source, { ...parseOptions, luaVersion: '5.1' }), parseError: null };
   } catch {
