@@ -218,4 +218,27 @@ describe('2-pass .toc cross-file taint propagation', () => {
     ]);
     expect(result.findings[0].message).toContain('Util.lua:3');
   });
+
+  it('does not leak synthetic parameter probe taint into outer file-local upvalues', async () => {
+    await writeAddon('UpvalueIsolation.toc', {
+      'State.lua': [
+        'local _, ns = ...',
+        'local lastValue = 0',
+        'function ns.SetLast(x)',
+        '  lastValue = x',
+        'end',
+        'function ns.GetLast()',
+        '  return lastValue',
+        'end',
+      ].join('\n'),
+      'Main.lua': [
+        'local _, ns = ...',
+        'ns.SetLast(42)',
+        'local n = ns.GetLast() + 1',
+      ].join('\n'),
+    });
+
+    const result = await lint(dir, { cwd: dir });
+    expect(result.findings).toEqual([]);
+  });
 });

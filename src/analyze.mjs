@@ -136,6 +136,12 @@ class Scope {
     if (origin) s.guids.set(name, origin);
     else s.guids.delete(name);
   }
+  clone() {
+    const copy = new Scope(this.parent ? this.parent.clone() : null);
+    for (const [k, v] of this.vars) copy.vars.set(k, v);
+    for (const [k, v] of this.guids) copy.guids.set(k, v);
+    return copy;
+  }
 }
 
 function stringValue(node) {
@@ -642,9 +648,9 @@ class Analyzer {
     this.everGuarded = new Set();
     this.collectGuardedPaths(ast);
     this.collectFileLocals(ast);
-    this.importWidgets(this.options.imports);
-    this.importFields(this.options.importedFields, this.fieldTaint);
-    this.importFields(this.options.runtimeFields, this.runtimeFieldTaint);
+    this.importLocalized(this.options.imports, this.widgetOf);
+    this.importLocalized(this.options.importedFields, this.fieldTaint);
+    this.importLocalized(this.options.runtimeFields, this.runtimeFieldTaint);
     const scope = new Scope(null);
     this.hoistLocalFunctions(ast.body, scope);
     if (this.patch1215) this.collectCooldownHooks(ast);
@@ -713,22 +719,13 @@ class Analyzer {
   }
 
   /**
-   * Widget kinds earlier files in load order left behind, keyed by a path that is either a
-   * global or `<ns>.field` for the addon's private table. A global this file redeclares as a
-   * local keeps the local meaning.
+   * Import cross-file entries (widget kinds or field/global taints) earlier files left
+   * behind, keyed by a global or `<ns>.field`, respecting local shadowing.
    */
-  importWidgets(imports) {
-    for (const [path, kind] of imports ?? []) {
+  importLocalized(entries, targetMap) {
+    for (const [path, value] of entries ?? []) {
       const local = this.localizePath(path);
-      if (local) this.widgetOf.set(local, kind);
-    }
-  }
-
-  /** Import cross-file field/global taints into `targetMap`, respecting local shadowing. */
-  importFields(imports, targetMap) {
-    for (const [path, taint] of imports ?? []) {
-      const local = this.localizePath(path);
-      if (local && taint) targetMap.set(local, taint);
+      if (local && value != null) targetMap.set(local, value);
     }
   }
 
@@ -2044,7 +2041,7 @@ class Analyzer {
       this.probeReturnParamFlow = new Map();
       this.probeReturnCallEdges = [];
 
-      const bindings = this.functionBody(fnNode, scope, [
+      const bindings = this.functionBody(fnNode, scope.clone(), [
         { index: i, taint: { kind: 'secret', origin: '__param__', paramIndex: i } },
       ]);
 
