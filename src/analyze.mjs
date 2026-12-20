@@ -1,16 +1,18 @@
-// Scope chains and taint propagation for one Lua file.
+// Scope chains, taint propagation, and cross-file summary extraction/application.
 //
 // A value is TAINTED-SECRET when it comes from an API that Blizzard documents as
-// SecretReturns = true (or whose return entry carries SecretValue = true). It is
-// TAINTED-CONDITIONAL when the API is only secret while a restriction is active
-// (SecretWhen*/SecretIn*/SecretReturnsForAspect) or when it is an unannotated field of a
-// structure that Blizzard marks up with NeverSecret.
+// SecretReturns = true (or whose return entry carries SecretValue = true, or that an
+// empirical probe matrix observed returning a secret). It is TAINTED-CONDITIONAL when
+// the API is only secret while a restriction is active (SecretWhen*/SecretIn*/
+// SecretReturnsForAspect) or when it is an unannotated field of a structure that Blizzard
+// marks up with NeverSecret.
 //
-// Taint flows through plain assignment, table field stores, the return value of a
-// file-local function, and one level of intra-file call-argument passing. It is cleared
-// inside guarded branches and at any scrubsecretvalues/secretwrap boundary.
+// Taint flows through plain assignment, table field stores, function return values,
+// intra-file calls, and 2-pass .toc-ordered cross-file field and function summaries. It
+// is cleared inside guarded branches and at any scrubsecretvalues/secretwrap boundary.
 
 import luaparse from './luaparse.mjs';
+import { MAX_SUMMARY_PARAMS, detachTaint, joinTaint } from './summaries.mjs';
 import {
   RULES,
   guardByName,
@@ -67,6 +69,29 @@ const ARITHMETIC = new Set(['+', '-', '*', '/', '%', '^']);
 const NS_ROOT = '<ns>';
 const RELATIONAL = new Set(['<', '<=', '>', '>=', '==', '~=']);
 
+const SINK_OP_LABELS = {
+  WSL001: 'arithmetic',
+  WSL002: 'comparison',
+  WSL003: 'function call',
+  WSL004: 'length operator (#)',
+  WSL005: 'table indexing',
+  WSL006: 'restricted API argument',
+  WSL007: 'boolean test',
+  WSL012: 'aura secret operation',
+  WSL013: 'identity secret operation',
+  WSL022: 'refused transliterator',
+};
+
+function mapArgToParam(argIndex, callIsMethod, defIsMethod) {
+  if (callIsMethod === defIsMethod) return argIndex;
+  return callIsMethod ? argIndex + 1 : argIndex - 1;
+}
+
+function mapParamToArg(paramIndex, callIsMethod, defIsMethod) {
+  if (callIsMethod === defIsMethod) return paramIndex;
+  return callIsMethod ? paramIndex - 1 : paramIndex + 1;
+}
+
 /** Depth-first walk of an AST subtree. Return false from `visit` to prune that branch. */
 function walk(node, visit) {
   if (!node || typeof node !== 'object') return;
@@ -110,6 +135,12 @@ class Scope {
     const s = this.lookupScope(name) ?? this;
     if (origin) s.guids.set(name, origin);
     else s.guids.delete(name);
+  }
+  clone() {
+    const copy = new Scope(this.parent ? this.parent.clone() : null);
+    for (const [k, v] of this.vars) copy.vars.set(k, v);
+    for (const [k, v] of this.guids) copy.guids.set(k, v);
+    return copy;
   }
 }
 
@@ -157,11 +188,37 @@ class Analyzer {
     this.guardArgDepth = 0; // > 0 while evaluating the arguments of a guard or scrubber call
     this.fileLocals = new Set(); // every name declared local anywhere in this file
     this.nsLocal = null; // the local holding the addon's private table: `local _, ns = ...`
+    this.fnDepth = 0; // > 0 while inside any function body
+    this.summaryOnly = options.summaryOnly === true;
+    this.probingSummary = false;
+    this.activeProbeParam = null;
+    this.probeSinks = [];
+    this.probeCallEdges = [];
+    this.probeReturnParamFlow = new Map(); // retIndex -> Set(paramIndex)
+    this.probeReturnCallEdges = [];
+    this.exportedTopFields = new Map(); // canonical path -> taint (top-level assignments)
+    this.exportedRuntimeFields = new Map(); // canonical path -> taint (assigned inside functions)
+    this.runtimeFieldTaint = new Map(); // localized path -> taint (available inside functions)
+    this.importedFns = options.importedFns instanceof Map ? options.importedFns : new Map();
+    this.exportedFns = new Map(); // canonical fn name -> summary
   }
 
   // ---------------------------------------------------------------- findings
 
   report(ruleId, node, message, { severity, taint } = {}) {
+    if (this.probingSummary) {
+      if (taint && taint.paramIndex === this.activeProbeParam) {
+        const p = pos(node);
+        this.probeSinks.push({
+          ruleId,
+          op: SINK_OP_LABELS[ruleId] ?? 'forbidden operation',
+          file: this.filePath,
+          line: p.line,
+        });
+      }
+      return;
+    }
+    if (this.summaryOnly) return;
     const rule = RULES[ruleId];
     let sev = severity ?? rule.severity;
     if (taint && taint.kind === 'conditional') {
@@ -209,7 +266,8 @@ class Analyzer {
       const why = taint.conditions && taint.conditions.length ? taint.conditions.join(', ') : 'a runtime restriction';
       return `${name}derives from ${taint.origin}() (conditionally secret: ${why})`;
     }
-    return `${name}derives from ${taint.origin}() (SecretReturns=true)`;
+    const sourceTag = taint.empirical ? 'confirmed secret by probe matrix' : 'SecretReturns=true';
+    return `${name}derives from ${taint.origin}() (${sourceTag})`;
   }
 
   // ------------------------------------------------------------------ paths
@@ -238,7 +296,7 @@ class Analyzer {
 
   // ------------------------------------------------------------------ taint
 
-  makeTaint({ kind, origin, type, conditions, structure, label, bindingId, container, category }) {
+  makeTaint({ kind, origin, type, conditions, structure, label, bindingId, container, category, empirical }) {
     return {
       kind,
       origin,
@@ -249,6 +307,7 @@ class Analyzer {
       container: container === true,
       // 'aura' or 'identity' reroutes operator findings to WSL012/WSL013.
       category: category ?? null,
+      empirical: empirical ?? null,
       label: label ?? null,
       bindingId: bindingId ?? null,
     };
@@ -265,11 +324,56 @@ class Analyzer {
     if (!base) return null;
     if (base.type === 'Identifier') return { name: base.name, method: false };
     if (base.type === 'MemberExpression') {
-      if (base.indexer === ':') return { name: base.identifier.name, method: true };
+      if (base.indexer === ':') {
+        return { name: base.identifier.name, method: true, recvPath: this.pathOf(base.base) };
+      }
       const path = this.pathOf(base);
       return path ? { name: path, method: false } : { name: base.identifier.name, method: false };
     }
     return null;
+  }
+
+  resolveCalleeCanonical(callee) {
+    if (!callee) return null;
+    if (callee.method) {
+      return callee.recvPath ? this.canonicalizePath(`${callee.recvPath}.${callee.name}`) : null;
+    }
+    return this.canonicalizePath(callee.name);
+  }
+
+  importedFnSummary(node) {
+    if (!this.importedFns.size) return null;
+    const callee = this.calleeName(node);
+    if (!callee) return null;
+    if (!callee.method && this.localFns.has(callee.name)) return null;
+    const canonical = this.resolveCalleeCanonical(callee);
+    if (!canonical) return null;
+    const summary = this.importedFns.get(canonical);
+    return summary ? { summary, callee, canonical } : null;
+  }
+
+  callArgsOf(node) {
+    if (node.type === 'CallExpression') return node.arguments || [];
+    if (node.type === 'StringCallExpression' || node.type === 'TableCallExpression') return [node.argument];
+    return [];
+  }
+
+  callSummaryReturnTaint(node, index, scope) {
+    const hit = this.importedFnSummary(node);
+    if (!hit) return null;
+    const { summary, callee } = hit;
+    let out = summary.secretReturns && summary.secretReturns[index] ? { ...summary.secretReturns[index], label: null } : null;
+    const paramIndices = summary.paramToReturn && summary.paramToReturn[index];
+    if (paramIndices && paramIndices.length) {
+      const args = this.callArgsOf(node);
+      for (const paramIdx of paramIndices) {
+        const argIdx = mapParamToArg(paramIdx, callee.method, summary.method);
+        if (argIdx < 0 || argIdx >= args.length) continue;
+        const argTaint = this.taintOf(args[argIdx], scope);
+        if (argTaint) out = out ? joinTaint(out, argTaint) : { ...argTaint, label: null };
+      }
+    }
+    return out;
   }
 
   /** The documented API a call resolves to, unless this file defines a function of that name. */
@@ -298,9 +402,10 @@ class Analyzer {
     const structure = type && this.api.structures[type] ? type : null;
 
     const explicit = entry.returns && entry.returns.some((r) => r.secretValue);
+    const empirical = entry.empirical ?? null;
     if (entry.secretReturns && (!explicit || (ret && ret.secretValue))) {
-      if (structure) return this.makeTaint({ kind: 'secret', origin: name, type, structure, container: true });
-      return this.makeTaint({ kind: 'secret', origin: name, type });
+      if (structure) return this.makeTaint({ kind: 'secret', origin: name, type, structure, container: true, empirical });
+      return this.makeTaint({ kind: 'secret', origin: name, type, empirical });
     }
     if (entry.conditional) {
       if (structure) {
@@ -311,9 +416,10 @@ class Analyzer {
           structure,
           conditions: entry.conditional,
           container: true,
+          empirical,
         });
       }
-      return this.makeTaint({ kind: 'conditional', origin: name, type, conditions: entry.conditional });
+      return this.makeTaint({ kind: 'conditional', origin: name, type, conditions: entry.conditional, empirical });
     }
     if (ret && ret.conditionalSecret) {
       return this.makeTaint({
@@ -335,7 +441,11 @@ class Analyzer {
     switch (node.type) {
       case 'Identifier': {
         if (this.isCleared(node.name)) return null;
-        const t = scope.get(node.name) ?? this.fieldTaint.get(node.name) ?? null;
+        const t =
+          scope.get(node.name) ??
+          this.fieldTaint.get(node.name) ??
+          (this.fnDepth > 0 ? this.runtimeFieldTaint.get(node.name) : null) ??
+          null;
         return t ? { ...t, label: node.name } : null;
       }
       case 'MemberExpression':
@@ -344,6 +454,10 @@ class Analyzer {
         if (path && this.isCleared(path)) return null;
         if (path && this.fieldTaint.has(path)) {
           const t = this.fieldTaint.get(path);
+          return t ? { ...t, label: path } : null;
+        }
+        if (path && this.fnDepth > 0 && this.runtimeFieldTaint.has(path)) {
+          const t = this.runtimeFieldTaint.get(path);
           return t ? { ...t, label: path } : null;
         }
         const baseTaint = this.taintOf(node.base, scope);
@@ -389,7 +503,7 @@ class Analyzer {
             return { ...local.secretReturns[0], label: null };
           }
         }
-        return null;
+        return this.callSummaryReturnTaint(node, 0, scope);
       }
       case 'BinaryExpression':
         if (node.operator === '..') {
@@ -534,12 +648,14 @@ class Analyzer {
     this.everGuarded = new Set();
     this.collectGuardedPaths(ast);
     this.collectFileLocals(ast);
-    this.importWidgets(this.options.imports);
+    this.importLocalized(this.options.imports, this.widgetOf);
+    this.importLocalized(this.options.importedFields, this.fieldTaint);
+    this.importLocalized(this.options.runtimeFields, this.runtimeFieldTaint);
     const scope = new Scope(null);
     this.hoistLocalFunctions(ast.body, scope);
     if (this.patch1215) this.collectCooldownHooks(ast);
     this.block(ast.body, scope);
-    this.reportUnguarded();
+    if (!this.summaryOnly) this.reportUnguarded();
     this.findings.sort((a, b) => a.line - b.line || a.column - b.column || a.ruleId.localeCompare(b.ruleId));
     return this.findings;
   }
@@ -583,19 +699,33 @@ class Analyzer {
     });
   }
 
+  /** Canonicalize a global, `_G.*`, or private-table path for cross-file sharing. */
+  canonicalizePath(path) {
+    if (!path) return null;
+    const [root, ...rest] = path.split('.');
+    if (root === '_G' && rest.length) return rest.join('.');
+    if (this.nsLocal && root === this.nsLocal && rest.length) return [NS_ROOT, ...rest].join('.');
+    if (!this.fileLocals.has(root)) return path;
+    return null;
+  }
+
+  /** Map a canonical cross-file path into this file's namespace, respecting local shadowing. */
+  localizePath(canonical) {
+    if (!canonical) return null;
+    const [root, ...rest] = canonical.split('.');
+    if (root === NS_ROOT) return this.nsLocal ? [this.nsLocal, ...rest].join('.') : null;
+    if (!this.fileLocals.has(root)) return canonical;
+    return null;
+  }
+
   /**
-   * Widget kinds earlier files in load order left behind, keyed by a path that is either a
-   * global or `<ns>.field` for the addon's private table. A global this file redeclares as a
-   * local keeps the local meaning.
+   * Import cross-file entries (widget kinds or field/global taints) earlier files left
+   * behind, keyed by a global or `<ns>.field`, respecting local shadowing.
    */
-  importWidgets(imports) {
-    for (const [path, kind] of imports ?? []) {
-      const [root, ...rest] = path.split('.');
-      if (root === NS_ROOT) {
-        if (this.nsLocal) this.widgetOf.set([this.nsLocal, ...rest].join('.'), kind);
-      } else if (!this.fileLocals.has(root)) {
-        this.widgetOf.set(path, kind);
-      }
+  importLocalized(entries, targetMap) {
+    for (const [path, value] of entries ?? []) {
+      const local = this.localizePath(path);
+      if (local && value != null) targetMap.set(local, value);
     }
   }
 
@@ -603,10 +733,8 @@ class Analyzer {
   exportWidgets() {
     const out = [];
     for (const [path, kind] of this.widgetOf) {
-      const [root, ...rest] = path.split('.');
-      if (root === '_G' && rest.length) out.push([rest.join('.'), kind]);
-      else if (this.nsLocal && root === this.nsLocal) out.push([[NS_ROOT, ...rest].join('.'), kind]);
-      else if (!this.fileLocals.has(root)) out.push([path, kind]);
+      const canonical = this.canonicalizePath(path);
+      if (canonical) out.push([canonical, kind]);
     }
     return out;
   }
@@ -698,10 +826,41 @@ class Analyzer {
         return null;
       case 'ReturnStatement':
         // Returning a secret is not on the forbidden list.
-        for (const a of stmt.arguments || []) {
+        (stmt.arguments || []).forEach((a, idx) => {
           this.evaluate(a, scope);
-          this.markUse(this.taintOf(a, scope), true);
-        }
+          const t = this.taintOf(a, scope);
+          this.markUse(t, true);
+          if (this.probingSummary && this.activeProbeParam !== null) {
+            if (t && t.paramIndex === this.activeProbeParam) {
+              let set = this.probeReturnParamFlow.get(idx);
+              if (!set) {
+                set = new Set();
+                this.probeReturnParamFlow.set(idx, set);
+              }
+              set.add(this.activeProbeParam);
+            }
+            if (a && (a.type === 'CallExpression' || a.type === 'StringCallExpression' || a.type === 'TableCallExpression')) {
+              const callee = this.calleeName(a);
+              const canonical = this.resolveCalleeCanonical(callee);
+              if (canonical && !this.apiEntry(callee.name)) {
+                const callArgs = this.callArgsOf(a);
+                callArgs.forEach((ca, argIdx) => {
+                  const ct = this.taintOf(ca, scope);
+                  if (ct && ct.paramIndex === this.activeProbeParam) {
+                    this.probeReturnCallEdges.push({
+                      retIndex: idx,
+                      callee: canonical,
+                      calleeRetIndex: 0,
+                      callIsMethod: callee.method,
+                      argIndex: argIdx,
+                      callerParam: this.activeProbeParam,
+                    });
+                  }
+                });
+              }
+            }
+          }
+        });
         return null;
       case 'ForNumericStatement': {
         for (const k of ['start', 'end', 'step']) if (stmt[k]) this.evaluate(stmt[k], scope);
@@ -723,6 +882,12 @@ class Analyzer {
       }
       case 'FunctionDeclaration': {
         this.functionBody(stmt, scope, []);
+        if (this.summaryOnly && !this.probingSummary && stmt.identifier && !stmt.isLocal) {
+          const isColon = stmt.identifier.type === 'MemberExpression' && stmt.identifier.indexer === ':';
+          const rawName = this.pathOf(stmt.identifier);
+          const canonical = this.canonicalizePath(rawName);
+          if (canonical) this.summarizeExportedFunction(stmt, rawName, canonical, isColon, scope);
+        }
         return null;
       }
       case 'BreakStatement':
@@ -818,7 +983,11 @@ class Analyzer {
         if (init && init.type === 'FunctionDeclaration') {
           const name = target.type === 'Identifier' ? target.name : this.pathOf(target);
           if (name) this.localFns.set(name, { node: init, secretReturns: null });
-          this.functionBody(init, scope, []);
+          this.functionBody(init, scope, [], name);
+          if (this.summaryOnly && !this.probingSummary && !isLocal && name) {
+            const canonical = this.canonicalizePath(name);
+            if (canonical) this.summarizeExportedFunction(init, name, canonical, false, scope);
+          }
           taint = null;
         } else {
           taint = init ? this.taintOf(init, scope) : null;
@@ -838,12 +1007,16 @@ class Analyzer {
         if (isLocal) scope.declare(target.name, taint);
         else scope.set(target.name, taint);
         this.cleared.delete(target.name);
+        if (!isLocal && !this.probingSummary) {
+          this.recordExportedField(target.name, taint);
+        }
       } else {
         const path = this.pathOf(target);
         if (path) {
           if (taint) this.fieldTaint.set(path, taint);
           else this.fieldTaint.delete(path);
           this.cleared.delete(path);
+          if (!this.probingSummary) this.recordExportedField(path, taint);
         }
       }
       if (this.patch1217) {
@@ -878,8 +1051,17 @@ class Analyzer {
       const wrappedCallee = this.calleeName({ base: wrappedFn });
       if (!wrappedCallee || wrappedCallee.method) return null;
       const wrappedEntry = this.apiEntry(wrappedCallee.name);
-      if (!wrappedEntry) return null;
-      return this.returnTaint(wrappedCallee.name, wrappedEntry, index - 1, wrappedFn);
+      if (wrappedEntry) return this.returnTaint(wrappedCallee.name, wrappedEntry, index - 1, wrappedFn);
+      const wrappedLocal = this.localFns.get(wrappedCallee.name);
+      if (wrappedLocal && wrappedLocal.secretReturns && wrappedLocal.secretReturns[index - 1]) {
+        return { ...wrappedLocal.secretReturns[index - 1], label: null };
+      }
+      const canonical = this.resolveCalleeCanonical(wrappedCallee);
+      const wrappedSummary = canonical ? this.importedFns.get(canonical) : null;
+      if (wrappedSummary && wrappedSummary.secretReturns && wrappedSummary.secretReturns[index - 1]) {
+        return { ...wrappedSummary.secretReturns[index - 1], label: null };
+      }
+      return null;
     }
 
     const entry = this.apiEntry(callee.name);
@@ -890,7 +1072,7 @@ class Analyzer {
     if (local && local.secretReturns && local.secretReturns[index]) {
       return { ...local.secretReturns[index], label: null };
     }
-    return null;
+    return this.callSummaryReturnTaint(node, index, scope);
   }
 
   /** Walk an expression, reporting every forbidden operation it performs. */
@@ -1169,6 +1351,30 @@ class Analyzer {
     const local = !callee.method ? this.localFns.get(name) : null;
     if (local) {
       this.crossBoundary(local, name, args, argTaints, node, scope);
+      return;
+    }
+
+    if (this.probingSummary && this.activeProbeParam !== null) {
+      const canonical = this.resolveCalleeCanonical(callee);
+      if (canonical) {
+        argTaints.forEach((t, argIdx) => {
+          if (t && t.paramIndex === this.activeProbeParam) {
+            this.probeCallEdges.push({
+              callee: canonical,
+              callIsMethod: callee.method,
+              argIndex: argIdx,
+              callerParam: this.activeProbeParam,
+            });
+          }
+        });
+      }
+      for (const t of argTaints) this.markUse(t, false);
+      return;
+    }
+
+    const imported = this.importedFnSummary(node);
+    if (imported) {
+      this.applyImportedFnEffects(imported.summary, imported.callee, args, argTaints);
       return;
     }
 
@@ -1706,7 +1912,7 @@ class Analyzer {
     }
   }
 
-  functionBody(fnNode, scope, taintedParams) {
+  functionBody(fnNode, scope, taintedParams, fnName = null) {
     const inner = new Scope(scope);
     const params = fnNode.parameters || [];
     const paramBindings = new Map();
@@ -1731,34 +1937,203 @@ class Analyzer {
       paramBindings.set(i, record);
       inner.declare(p.name, taint);
     });
+    this.fnDepth += 1;
     this.hoistLocalFunctions(fnNode.body, inner);
     this.block(fnNode.body, inner);
+    this.fnDepth -= 1;
     this.stringConst = outerConsts;
     if (hookedSelf) this.widgetOf.delete(hookedSelf);
-    if (!taintedParams.length) this.recordReturnTaint(fnNode, inner);
+    if (!taintedParams.length && !this.probingSummary) this.recordReturnTaint(fnNode, inner, fnName);
     return paramBindings;
   }
 
-  recordReturnTaint(fnNode, scope) {
-    const name = fnNode.identifier ? this.pathOf(fnNode.identifier) : null;
+  recordReturnTaint(fnNode, scope, fnName = null) {
+    const name = fnName ?? (fnNode.identifier ? this.pathOf(fnNode.identifier) : null);
     if (!name) return;
     const rec = this.localFns.get(name);
     if (!rec) return;
     // Position-aware: `return true, data` taints only the caller's second variable,
     // so a pcall-style `local ok, x = wrapper()` keeps ok clean. Multiple return
-    // statements merge; the first taint recorded for a position wins.
+    // statements merge via the bounded taint lattice.
     walk(fnNode.body, (n) => {
       if (n.type === 'FunctionDeclaration') return false; // nested function, not this one
       if (n.type !== 'ReturnStatement') return;
       (n.arguments || []).forEach((a, i) => {
-        if (rec.secretReturns && rec.secretReturns[i]) return;
         const t = this.taintOf(a, scope);
         if (t) {
           if (!rec.secretReturns) rec.secretReturns = [];
-          rec.secretReturns[i] = t;
+          rec.secretReturns[i] = rec.secretReturns[i] ? joinTaint(rec.secretReturns[i], t) : t;
         }
       });
     });
+  }
+
+  // ------------------------------------------------ cross-file taint summaries
+
+  recordExportedField(path, taint) {
+    const canonical = this.canonicalizePath(path);
+    if (!canonical) return;
+    const bucket = this.fnDepth === 0 ? this.exportedTopFields : this.exportedRuntimeFields;
+    if (taint) {
+      bucket.set(canonical, joinTaint(bucket.get(canonical), taint));
+    } else if (this.fnDepth === 0) {
+      bucket.delete(canonical);
+    }
+  }
+
+  summarizeExportedFunction(fnNode, rawName, canonicalName, isMethod, scope) {
+    const params = (fnNode.parameters || []).map((p) => (p.type === 'Identifier' ? p.name : null));
+    const localRec = rawName ? this.localFns.get(rawName) : null;
+    const secretReturns = [];
+    if (localRec && localRec.secretReturns) {
+      localRec.secretReturns.forEach((t, i) => {
+        if (t) secretReturns[i] = detachTaint(t);
+      });
+    }
+
+    const fieldReturnEdges = [];
+    const returnEdges = [];
+    walk(fnNode.body, (n) => {
+      if (n.type === 'FunctionDeclaration') return false;
+      if (n.type !== 'ReturnStatement') return;
+      (n.arguments || []).forEach((a, idx) => {
+        if (a.type === 'Identifier' || a.type === 'MemberExpression' || a.type === 'IndexExpression') {
+          const p = this.pathOf(a);
+          const canonField = p ? this.canonicalizePath(p) : null;
+          if (canonField) fieldReturnEdges.push({ retIndex: idx, field: canonField });
+        } else if (
+          a.type === 'CallExpression' ||
+          a.type === 'StringCallExpression' ||
+          a.type === 'TableCallExpression'
+        ) {
+          const callee = this.calleeName(a);
+          const canonCallee = this.resolveCalleeCanonical(callee);
+          if (canonCallee && !this.apiEntry(callee.name)) {
+            returnEdges.push({
+              retIndex: idx,
+              callee: canonCallee,
+              calleeRetIndex: 0,
+              callIsMethod: callee.method,
+              argParamMap: [],
+            });
+          }
+        }
+      });
+    });
+
+    const paramToReturn = [];
+    const paramEffects = [];
+    const callEdges = [];
+    const limit = Math.min(params.length, MAX_SUMMARY_PARAMS);
+    for (let i = 0; i < limit; i++) {
+      const pname = params[i];
+      if (!pname) {
+        paramEffects[i] = { guarded: false, sinks: [], escapes: false };
+        continue;
+      }
+      const guarded = guardsParamIn(this, fnNode, pname);
+      const savedFields = new Map(this.fieldTaint);
+      const savedCleared = new Set(this.cleared);
+      this.probingSummary = true;
+      this.activeProbeParam = i;
+      this.probeSinks = [];
+      this.probeCallEdges = [];
+      this.probeReturnParamFlow = new Map();
+      this.probeReturnCallEdges = [];
+
+      const bindings = this.functionBody(fnNode, scope.clone(), [
+        { index: i, taint: { kind: 'secret', origin: '__param__', paramIndex: i } },
+      ]);
+
+      const sinks = [...this.probeSinks];
+      const edges = [...this.probeCallEdges];
+      const retFlow = this.probeReturnParamFlow;
+      const retCallEdges = [...this.probeReturnCallEdges];
+
+      this.probingSummary = false;
+      this.activeProbeParam = null;
+      this.probeSinks = [];
+      this.probeCallEdges = [];
+      this.probeReturnParamFlow = new Map();
+      this.probeReturnCallEdges = [];
+      this.fieldTaint = savedFields;
+      this.cleared = savedCleared;
+
+      for (const [retIdx, pSet] of retFlow) {
+        paramToReturn[retIdx] ??= [];
+        for (const p of pSet) {
+          if (!paramToReturn[retIdx].includes(p)) paramToReturn[retIdx].push(p);
+        }
+      }
+      for (const re of retCallEdges) {
+        returnEdges.push({
+          retIndex: re.retIndex,
+          callee: re.callee,
+          calleeRetIndex: re.calleeRetIndex,
+          callIsMethod: re.callIsMethod,
+          argParamMap: [{ argIndex: re.argIndex, callerParam: re.callerParam }],
+        });
+      }
+      for (const ce of edges) {
+        callEdges.push({
+          callee: ce.callee,
+          callIsMethod: ce.callIsMethod,
+          argParamMap: [{ argIndex: ce.argIndex, callerParam: ce.callerParam }],
+        });
+      }
+      const rec = bindings.get(i);
+      const escapes = !guarded && sinks.length === 0 && (rec ? rec.unverified > 0 : false);
+      paramEffects[i] = { guarded, sinks, escapes };
+    }
+
+    this.exportedFns.set(canonicalName, {
+      name: canonicalName,
+      displayName: rawName ?? canonicalName,
+      file: this.filePath,
+      method: isMethod,
+      params,
+      secretReturns,
+      paramToReturn,
+      paramEffects,
+      fieldReturnEdges,
+      returnEdges,
+      callEdges,
+    });
+  }
+
+  applyImportedFnEffects(summary, callee, args, argTaints) {
+    for (let i = 0; i < args.length; i++) {
+      const t = argTaints[i];
+      if (!t || t.container) continue;
+      const paramIdx = mapArgToParam(i, callee.method, summary.method);
+      const eff = paramIdx >= 0 ? summary.paramEffects[paramIdx] : null;
+      if (!eff) {
+        this.markUse(t, true);
+        continue;
+      }
+      if (eff.sinks.length) {
+        for (const sink of eff.sinks) {
+          this.report(
+            this.ruleFor(sink.ruleId, t),
+            args[i],
+            `${sink.op} on a secret value inside ${summary.displayName}() (${sink.file}:${sink.line}): ${this.describe(t)}`,
+            { taint: t }
+          );
+        }
+      } else if (eff.guarded) {
+        this.markUse(t, true);
+      } else if (eff.escapes) {
+        const label = summary.params[paramIdx] ? `'${summary.params[paramIdx]}'` : `#${paramIdx + 1}`;
+        this.report(
+          'WSL009',
+          args[i],
+          `secret value crosses into ${summary.displayName}() (${summary.file}) with no guard on parameter ${label}: ${this.describe(t)}`,
+          { taint: t }
+        );
+      } else {
+        this.markUse(t, true);
+      }
+    }
   }
 
   // ---------------------------------------------------------- boolean tests
@@ -1918,12 +2293,40 @@ export function analyzeXml(source, filePath, options = {}) {
   return findings;
 }
 
-/**
- * Analyse one Lua source file. `options.imports` carries the widget kinds earlier files in
- * load order exported; `exports` in the result is this file's contribution for the next.
- * @returns {{ findings: object[], exports: Array<[string, string]>, parseError: object|null }}
- */
-export function analyzeSource(source, filePath, api, options = {}) {
+/** Parse Lua source once (Lua 5.1 with 5.2 fallback for semicolon-after-break). */
+export function parseLua(source, filePath = '<memory>') {
+  const parseOptions = { locations: true, ranges: false, comments: false, scope: false };
+  try {
+    return { ast: luaparse.parse(source, { ...parseOptions, luaVersion: '5.1' }), parseError: null };
+  } catch {
+    // WoW's Lua 5.1 accepts a semicolon after `break`, which stock 5.1 rejects. Blizzard's own
+    // shipped code relies on it, so fall back to the 5.2 grammar before calling a file broken.
+    try {
+      return { ast: luaparse.parse(source, { ...parseOptions, luaVersion: '5.2' }), parseError: null };
+    } catch {
+      let err;
+      try {
+        luaparse.parse(source, { ...parseOptions, luaVersion: '5.1' });
+      } catch (e) {
+        err = e;
+      }
+      const line = err.line ?? (err.loc && err.loc.line) ?? 0;
+      const column = typeof err.column === 'number' ? err.column + 1 : 0;
+      return {
+        ast: null,
+        parseError: {
+          file: filePath,
+          line,
+          column,
+          message: String(err.message || err).replace(/^\[\d+:\d+\]\s*/, ''),
+        },
+      };
+    }
+  }
+}
+
+/** Analyse a pre-parsed Lua AST with optional cross-file imports and summary extraction. */
+export function analyzeAst(ast, filePath, api, options = {}) {
   const opts = {
     conditional: options.conditional ?? 'off',
     disable: options.disable instanceof Set ? options.disable : new Set(options.disable ?? []),
@@ -1935,41 +2338,30 @@ export function analyzeSource(source, filePath, api, options = {}) {
     // Resolved from the .toc by lint(); a bare file could be either, so assume retail.
     flavour: options.flavour ?? 'retail',
     imports: options.imports ?? [],
+    importedFields: options.importedFields ?? [],
+    runtimeFields: options.runtimeFields ?? [],
+    importedFns: options.importedFns ?? new Map(),
+    summaryOnly: options.summaryOnly === true,
   };
-  const parseOptions = { locations: true, ranges: false, comments: false, scope: false };
-  let ast;
-  try {
-    ast = luaparse.parse(source, { ...parseOptions, luaVersion: '5.1' });
-  } catch (strictError) {
-    // WoW's Lua 5.1 accepts a semicolon after `break`, which stock 5.1 rejects. Blizzard's own
-    // shipped code relies on it, so fall back to the 5.2 grammar before calling a file broken.
-    try {
-      ast = luaparse.parse(source, { ...parseOptions, luaVersion: '5.2' });
-    } catch {
-      ast = null;
-    }
-  }
-  if (!ast) {
-    let err;
-    try {
-      luaparse.parse(source, { ...parseOptions, luaVersion: '5.1' });
-    } catch (e) {
-      err = e;
-    }
-    const line = err.line ?? (err.loc && err.loc.line) ?? 0;
-    const column = typeof err.column === 'number' ? err.column + 1 : 0;
-    return {
-      findings: [],
-      exports: [],
-      parseError: {
-        file: filePath,
-        line,
-        column,
-        message: String(err.message || err).replace(/^\[\d+:\d+\]\s*/, ''),
-      },
-    };
-  }
   const analyzer = new Analyzer({ api, filePath, options: opts });
   const findings = analyzer.run(ast);
-  return { findings, exports: analyzer.exportWidgets(), parseError: null };
+  return {
+    findings,
+    exports: analyzer.exportWidgets(),
+    fieldExports: [...analyzer.exportedTopFields.entries()],
+    runtimeFieldExports: [...analyzer.exportedRuntimeFields.entries()],
+    fnExports: [...analyzer.exportedFns.entries()],
+    parseError: null,
+  };
+}
+
+/**
+ * Analyse one Lua source file. `options.imports` carries the widget kinds earlier files in
+ * load order exported; `exports` in the result is this file's contribution for the next.
+ */
+export function analyzeSource(source, filePath, api, options = {}) {
+  const { ast, parseError } = parseLua(source, filePath);
+  if (parseError) return { findings: [], exports: [], parseError };
+  const { findings, exports } = analyzeAst(ast, filePath, api, options);
+  return { findings, exports, parseError: null };
 }

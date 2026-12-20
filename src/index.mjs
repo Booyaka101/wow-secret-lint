@@ -3,14 +3,18 @@
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { relative, resolve, dirname } from 'node:path';
-import { analyzeSource, analyzeXml } from './analyze.mjs';
+import { analyzeSource, analyzeAst, analyzeXml, parseLua } from './analyze.mjs';
 import { loadSnapshot } from './apidata.mjs';
+import { loadProbeMatrix, applyProbeMatrix } from './probe-matrix.mjs';
+import { joinTaint, solveSummaries } from './summaries.mjs';
 import { findTocFilesDeep, parseToc, resolveTocFiles, collectLuaFiles, isRetailToc, isForeverOnly, mainlineInterface, toPosix } from './toc.mjs';
 import { DEFAULT_PATCH, patchForInterface } from './rules.mjs';
 
 export { RULES, RULE_IDS, PATCHES, DEFAULT_PATCH, patchForInterface } from './rules.mjs';
-export { analyzeSource, analyzeXml } from './analyze.mjs';
+export { analyzeSource, analyzeAst, analyzeXml, parseLua } from './analyze.mjs';
 export { loadSnapshot, refreshSnapshot, writeSnapshot, extractFile, buildIndex, SNAPSHOT_PATH } from './apidata.mjs';
+export { loadProbeMatrix, parseProbeMatrix, summarizeProbeMatrix, applyProbeMatrix, PROBE_SCHEMA_VERSION } from './probe-matrix.mjs';
+export { joinTaint, taintRank, solveSummaries } from './summaries.mjs';
 export { format, formatStylish, formatJson, formatGithub, FORMATS } from './report.mjs';
 export { parseToc, findTocFiles, findTocFilesDeep, isRetailToc, isForeverInterface, isForeverOnly } from './toc.mjs';
 export { foreverHas, foreverClient, foreverSource } from './forever.mjs';
@@ -55,7 +59,16 @@ export async function lint(target, options = {}) {
     return result;
   }
 
-  const api = await loadSnapshot(options.snapshotPath);
+  let api = await loadSnapshot(options.snapshotPath);
+  if (options.probeMatrix || options.probeMatrixPath) {
+    const matrix = options.probeMatrix ?? (await loadProbeMatrix(resolve(cwd, options.probeMatrixPath)));
+    const applied = applyProbeMatrix(api, matrix);
+    api = applied.api;
+    result.probeMatrix = {
+      path: options.probeMatrixPath ?? null,
+      ...applied.summary,
+    };
+  }
   result.snapshot = {
     source: api.source,
     patch: api.patch ?? null,
@@ -155,9 +168,13 @@ export async function lint(target, options = {}) {
     flavour: result.flavour,
   };
 
-  // Files run in .toc load order, which is the order the client runs them, so a widget one
-  // file creates is known to every file after it.
-  const widgets = new Map();
+  // Parse each file once in .toc load order, then run a 2-pass cross-file analysis:
+  //   Pass 1 extracts cross-file field/global taints and function summaries (returns,
+  //     param-to-return flows, and param sink/escape effects) and solves them to a
+  //     bounded lattice fixpoint.
+  //   Pass 2 runs full diagnostics in .toc load order using both incremental load-order
+  //     widgets/top-level fields and converged addon-wide function/runtime summaries.
+  const parsedFiles = [];
   for (const file of files) {
     let source;
     try {
@@ -167,15 +184,53 @@ export async function lint(target, options = {}) {
       continue;
     }
     result.filesScanned += 1;
-    const { findings, exports, parseError } = analyzeSource(
-      source.replace(/^\uFEFF/, ''),
-      file.relative,
-      api,
-      { ...analyzeOptions, imports: widgets }
-    );
-    if (parseError) result.parseErrors.push(parseError);
+    const { ast, parseError } = parseLua(source.replace(/^\uFEFF/, ''), file.relative);
+    if (parseError) {
+      result.parseErrors.push(parseError);
+      continue;
+    }
+    parsedFiles.push({ file, ast });
+  }
+
+  const runtimeFields = new Map();
+  const fnSummaries = new Map();
+  if (parsedFiles.length > 1) {
+    const pass1Widgets = new Map();
+    const pass1TopFields = new Map();
+    for (const { file, ast } of parsedFiles) {
+      const p1 = analyzeAst(ast, file.relative, api, {
+        ...analyzeOptions,
+        summaryOnly: true,
+        imports: pass1Widgets,
+        importedFields: pass1TopFields,
+      });
+      for (const [path, kind] of p1.exports) pass1Widgets.set(path, kind);
+      for (const [path, taint] of p1.fieldExports) {
+        pass1TopFields.set(path, joinTaint(pass1TopFields.get(path), taint));
+      }
+      for (const [path, taint] of p1.runtimeFieldExports) {
+        runtimeFields.set(path, joinTaint(runtimeFields.get(path), taint));
+      }
+      for (const [name, summary] of p1.fnExports) fnSummaries.set(name, summary);
+    }
+    solveSummaries(fnSummaries, runtimeFields);
+  }
+
+  const widgets = new Map();
+  const topFields = new Map();
+  for (const { file, ast } of parsedFiles) {
+    const { findings, exports, fieldExports } = analyzeAst(ast, file.relative, api, {
+      ...analyzeOptions,
+      imports: widgets,
+      importedFields: topFields,
+      runtimeFields,
+      importedFns: fnSummaries,
+    });
     result.findings.push(...findings);
     for (const [path, kind] of exports) widgets.set(path, kind);
+    for (const [path, taint] of fieldExports) {
+      topFields.set(path, joinTaint(topFields.get(path), taint));
+    }
   }
 
   for (const file of xmlFiles) {
@@ -216,6 +271,7 @@ export async function lintPaths(paths, options = {}) {
     merged.patch = result.patch;
     merged.flavour = result.flavour;
     merged.snapshot = result.snapshot;
+    if (result.probeMatrix) merged.probeMatrix = result.probeMatrix;
     merged.filesScanned += result.filesScanned;
     merged.findings.push(...result.findings);
     merged.parseErrors.push(...result.parseErrors);
