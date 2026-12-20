@@ -43,6 +43,8 @@ Options:
   --write-baseline=<path>         record every finding of this run to the file and exit 0,
                                   so an addon with a backlog can gate CI on new findings
   --snapshot=<path>               use a different API snapshot
+  --probe-matrix=<path>           ingest a WhyHidden /whh probe JSON snapshot so live
+                                  C_Secrets observations override/augment static API tables
   --refresh                       rebuild the vendored API snapshot from the public mirror
                                   (the only command that uses the network)
   --refresh-ref=<ref>             branch or tag of the mirror to rebuild from
@@ -76,6 +78,7 @@ function parseArgs(argv) {
     baseline: undefined,
     writeBaseline: undefined,
     snapshot: undefined,
+    probeMatrix: undefined,
     refresh: false,
     refreshRef: DEFAULT_REF,
     force: false,
@@ -107,6 +110,7 @@ function parseArgs(argv) {
     else if (arg.startsWith('--write-baseline')) opts.writeBaseline = value(arg, argv, () => i++);
     else if (arg.startsWith('--baseline')) opts.baseline = value(arg, argv, () => i++);
     else if (arg.startsWith('--refresh-ref')) opts.refreshRef = value(arg, argv, () => i++);
+    else if (arg.startsWith('--probe-matrix')) opts.probeMatrix = value(arg, argv, () => i++);
     else if (arg.startsWith('--snapshot')) opts.snapshot = value(arg, argv, () => i++);
     else if (arg.startsWith('-')) throw new Error(`unknown option "${arg}"`);
     else opts.paths.push(arg);
@@ -236,6 +240,7 @@ async function main() {
       secretGuards: opts.secretGuards,
       accessGuards: opts.accessGuards,
       snapshotPath: opts.snapshot,
+      probeMatrixPath: opts.probeMatrix,
     });
   } catch (err) {
     fail(err.message);
