@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.0 - 2026-12-20
+
+### Added
+
+- **Closed-loop verified autofix (`src/autofix.mjs`, `--fix`, `--fix-dry-run`, `--verify-sim=<path>`).** Synthesizes zero-branch `C_CurveUtil` rewrites (`EvaluateColorFromBoolean`, `EvaluateColorValueFromBoolean`, `CreateColorCurve`) for secret color/alpha branches and scope-preserving `issecretvalue(...)` guards for high-confidence taint findings (`WSL001`-`WSL007`, `WSL010`, `WSL012`, `WSL013`, `WSL022`). Every candidate edit is verified in a closed loop via `parseLua`, `analyzeAst` under the addon's full `.toc` cross-file context, and optional `wow-addon-sim` execution (`createSimVerifier`); unverified edits are rejected and reported cleanly without touching disk.
+
 ## 1.12.0 - 2026-12-20
 
 ### Added

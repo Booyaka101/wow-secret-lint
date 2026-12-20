@@ -178,6 +178,23 @@ $ npx wow-secret-lint --strict --baseline=baseline.json Core/UnitFrame.lua
 
 The baseline keys each finding on file, rule and message with a count, never on line and column, so editing code above a known finding does not resurface it. The message already names the value and the API it came from, which is what makes that stable. A third identical finding in a file that had two is reported; an entry that matches nothing any more is counted and the summary line says to re-record. Paths are relative to where you run, so record and lint from the same directory. Commit the file next to your `.toc`; the GitHub Action takes it through the `baseline` input.
 
+### Verified autofix
+
+For high-confidence secret-taint findings (`WSL001`-`WSL007`, `WSL010`, `WSL012`, `WSL013`, `WSL022`), `--fix-dry-run` previews and `--fix` applies verified rewrites:
+
+```bash
+npx wow-secret-lint --strict --fix-dry-run ./MyAddon
+npx wow-secret-lint --strict --fix ./MyAddon
+npx wow-secret-lint --strict --fix --verify-sim=../wow-addon-sim/wow-addon-sim.mjs ./MyAddon
+```
+
+Two rewrite families are synthesized using exact AST character ranges so surrounding formatting and comments stay intact:
+
+- **`C_CurveUtil` zero-branch rewrites** for secret boolean or numeric threshold color/alpha branches (`SetTextColor`, `SetVertexColor`, `SetStatusBarColor`, `SetColorTexture`, `SetAlpha`), using `C_CurveUtil.EvaluateColorFromBoolean`, `C_CurveUtil.EvaluateColorValueFromBoolean`, or `C_CurveUtil.CreateColorCurve()`.
+- **Safe `issecretvalue(...)` guards** for remaining taint findings, hoisting `local` declarations so lexical scope is preserved, using early-exit guards before `return`, and widening multi-operand guards when re-analysis reveals another secret operand on the same statement.
+
+Every synthesized edit is verified in a closed loop before acceptance: the patched source is re-parsed with `luaparse`, re-analyzed under the same cross-file `.toc` context to prove the target finding clears with zero new findings introduced, and optionally executed through `wow-addon-sim` (`--verify-sim`). Any edit that fails verification is rejected and reported cleanly without touching disk. Non-guardable rules (`WSL008`, `WSL014`, `WSL018`, `WSL024`, etc.) are left untouched and reported as not auto-fixable.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -557,7 +574,7 @@ The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot:
 
 ## Limitations and non-goals
 
-- **No auto-fixing.** It tells you where; the fix is yours.
+- **Verified autofix is opt-in (`--fix` / `--fix-dry-run`) and strictly conservative.** Only high-confidence taint findings that clear under closed-loop re-analysis (and optional `wow-addon-sim` verification) are rewritten; architectural migrations such as `WSL008`, `WSL014`, and `WSL018` remain manual.
 - **No runtime component and no in-game addon.** This is a build-time linter.
 - **No Classic support.** Classic has no secret values, so `--game=classic` exits 0 immediately.
 - **It cannot diagnose a taint-spread crash.** Some of the worst reports look like `attempt to perform arithmetic on local 'textHeight' (a secret number value, while execution tainted by 'YourAddon')` where every frame of the stack is a Blizzard file. Your addon tainted execution, and then Blizzard's code did the arithmetic. There is no forbidden operation in your Lua to point at, so this tool reports nothing. Running it over the real [aura-questor](https://github.com/lucascodev/aura-questor) source, which has exactly that open report, gives a clean run across 114 files. The regression fixture named after that issue reproduces the shape of the trace, not a finding in their code.
@@ -574,7 +591,7 @@ The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot:
 npm test
 ```
 
-358 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the 12.1.7 `C_Intl` allowlist and `WSL024` GUID parsing specs (`test/patch1217.test.mjs`, `test/fixtures/worked-example-1217/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
+396 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, verified `--fix` / `--fix-dry-run` guard synthesis, `C_CurveUtil` rewrites, and closed-loop rejection guardrails (`test/autofix.test.mjs`), 2-pass `.toc` cross-file taint summaries (`test/toc-taint.test.mjs`), `--probe-matrix` ingestion (`test/probe-matrix.test.mjs`), one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the 12.1.7 `C_Intl` allowlist and `WSL024` GUID parsing specs (`test/patch1217.test.mjs`, `test/fixtures/worked-example-1217/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
 
 | Fixture | Issue |
 | --- | --- |

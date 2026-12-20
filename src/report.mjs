@@ -27,6 +27,16 @@ function describeBaseline(b) {
   return `${plural(b.suppressed, 'finding')} suppressed by baseline ${b.path}${stale}`;
 }
 
+function describeAutofix(af) {
+  const mode = af.dryRun ? 'dry-run' : 'applied';
+  const fixes = `${af.appliedCount} verified ${af.appliedCount === 1 ? 'fix' : 'fixes'}`;
+  const parts = [`autofix (${mode}): ${fixes} across ${plural(af.filesChanged, 'file')}`];
+  if (!af.dryRun && af.filesWritten !== af.filesChanged) parts.push(`${plural(af.filesWritten, 'file')} written`);
+  if (af.rejectedCount) parts.push(`${af.rejectedCount} rejected by verification`);
+  if (af.skippedCount) parts.push(`${af.skippedCount} not auto-fixable`);
+  return parts.join(', ');
+}
+
 export function formatStylish(result) {
   const lines = [];
   for (const w of result.warningsBeforeLint) lines.push(w);
@@ -44,6 +54,18 @@ export function formatStylish(result) {
   const w0 = Math.max(0, ...rows.map((r) => r[0].length));
   const w1 = Math.max(0, ...rows.map((r) => r[1].length));
   for (const r of rows) lines.push(`${pad(r[0], w0)}  ${pad(r[1], w1)}  ${r[2]}  ${r[3]}`);
+
+  if (result.autofix) {
+    lines.push(describeAutofix(result.autofix));
+    for (const file of result.autofix.files || []) {
+      for (const r of file.rejected || []) {
+        lines.push(`${file.file}:${r.line}:${r.column}  rejected  ${r.ruleId}  ${r.strategy}: ${r.reason} (${r.detail})`);
+      }
+      if (result.autofix.dryRun && file.diff) {
+        lines.push(file.diff);
+      }
+    }
+  }
 
   if (result.baseline) lines.push(describeBaseline(result.baseline));
 
@@ -77,6 +99,7 @@ export function formatJson(result) {
       parseErrors: result.parseErrors,
       warnings: result.warningsBeforeLint,
       ...(result.baseline ? { baseline: result.baseline } : {}),
+      ...(result.autofix ? { autofix: result.autofix } : {}),
       summary: { errors, warnings, parseErrors: result.parseErrors.length },
     },
     null,
@@ -99,6 +122,7 @@ export function formatGithub(result) {
       `::${level} file=${f.file},line=${f.line},col=${f.column},title=${esc(`${f.ruleId} ${RULES[f.ruleId].summary}`)}::${esc(`${f.ruleId}: ${f.message}`)}`
     );
   }
+  if (result.autofix) lines.push(`::notice::${esc(describeAutofix(result.autofix))}`);
   if (result.baseline) lines.push(`::notice::${esc(describeBaseline(result.baseline))}`);
   const { errors, warnings } = counts(result);
   lines.push(`::notice::${plural(errors, 'error')}, ${plural(warnings, 'warning')} from wow-secret-lint`);
