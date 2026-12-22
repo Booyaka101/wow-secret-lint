@@ -1,4 +1,42 @@
-# wow-secret-lint
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+    <img alt="wow-secret-lint: Static analysis for WoW retail addons" src=".github/assets/banner-light.svg" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="#quick-start">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg">
+      <img alt="INSTALL / CLI" src=".github/assets/btn-1-light.svg" height="34">
+    </picture>
+  </a>&nbsp;
+  <a href="#github-action">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg">
+      <img alt="GITHUB ACTION" src=".github/assets/btn-2-light.svg" height="34">
+    </picture>
+  </a>&nbsp;
+  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.13.0">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg">
+      <img alt="RELEASE v1.13.0" src=".github/assets/btn-3-light.svg" height="34">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Booyaka101/wow-secret-lint/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/wow-secret-lint/ci.yml?branch=main&style=flat-square&label=CI&labelColor=181816&color=1f6f4a"></a>
+  <a href="https://www.npmjs.com/package/wow-secret-lint"><img alt="npm" src="https://img.shields.io/npm/v/wow-secret-lint?style=flat-square&label=npm&labelColor=181816&color=c24d2c"></a>
+  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.13.0"><img alt="Release" src="https://img.shields.io/github/v/release/Booyaka101/wow-secret-lint?style=flat-square&label=release&labelColor=181816&color=5c5a54"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-5c5a54?style=flat-square&labelColor=181816"></a>
+  <a href="package.json"><img alt="Node" src="https://img.shields.io/badge/node-%3E%3D20-5c5a54?style=flat-square&labelColor=181816"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick Start</a>&nbsp;&middot;&nbsp;<a href="#pipeline">Pipeline</a>&nbsp;&middot;&nbsp;<a href="#github-action">GitHub Action</a>&nbsp;&middot;&nbsp;<a href="#rules">Rules</a>&nbsp;&middot;&nbsp;<a href="#telemetry">Telemetry</a>&nbsp;&middot;&nbsp;<a href="#reference">Reference</a>
+</p>
 
 Static analysis for World of Warcraft **retail** addons. It maps where your Lua touches Blizzard's secret-value API, and hard-fails your build on the things Blizzard documents as certain to break.
 
@@ -19,7 +57,22 @@ That one is [KkthnxUI#121](https://github.com/Kkthnx-Wow/KkthnxUI/issues/121), f
 
 **It reports, it does not accuse.** The rules that fail your build by default are the ones Blizzard states outright: `WSL008` (combat log registration errors), the 12.1 rules `WSL012`/`WSL013` (aura and identity APIs "will now either return full secrets or nil when called by addons"), `WSL014` (the symbol no longer exists) and `WSL017` (forbidden aspects), and the 12.1.5 rules `WSL019`/`WSL020` (the two new forbidden aspects) and `WSL021` (protected cooldown frames). The 12.0-era `SecretReturns` tier stays a warning, because whether those APIs really hand a secret to tainted code on every call is not something static analysis can confirm; run `--strict` to gate on it. [The reasoning is spelled out below](#the-open-question-on-severity) and it is worth two minutes before you wire this into CI.
 
-## Install
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg">
+    <img alt="wow-secret-lint terminal replay catching WSL012 on Core/Auras.lua and passing under --patch=12.0" src=".github/assets/demo-light.svg" width="100%">
+  </picture>
+</p>
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+    <img alt="" src=".github/assets/divider-light.svg" width="100%">
+  </picture>
+</p>
+
+<a id="quick-start"></a>
+## Quick Start
 
 ```bash
 npm install --save-dev wow-secret-lint
@@ -29,7 +82,7 @@ npx wow-secret-lint ./MyAddon
 
 Node 20 or newer. No network access during a lint run: the API snapshot is vendored in the package.
 
-## Usage
+### Usage
 
 Point it at an addon folder and it reads the `.toc` files to decide which Lua to analyse, in load order, following `<Script>` and `<Include>` entries in any listed `.xml`.
 
@@ -74,7 +127,22 @@ $ npx wow-secret-lint Core/Guarded.lua
 
 Exit code 0.
 
-### The 12.1 aura surface
+### Example fix (`--fix` / manual guard)
+
+```diff
+  local hp = UnitHealth("target")
+  local max = UnitHealthMax("target")
+- local pct = hp / max * 100
+- if hp < max then frame:Show() end
++ if not issecretvalue(hp) and not issecretvalue(max) then
++     local pct = hp / max * 100
++     if hp < max then frame:Show() end
++ end
+  frame.text:SetText(string.format("%s hp", hp))
+```
+
+<details>
+<summary><strong>Worked examples: Patch 12.1 aura surface (WSL012)</strong></summary>
 
 The most common aura pattern in retail addons stopped working in 12.1. Per the [12.1 API changes](https://warcraft.wiki.gg/wiki/Patch_12.1.0/API_changes): *"APIs like GetUnitAuras and GetUnitAuraInstanceIDs will return a secret vector, meaning addon code will not be able to determine how many auras it contains or iterate through it."* `Core/Auras.lua`:
 
@@ -93,7 +161,10 @@ Exit code 1. Under `--patch=12.0` the same file reports zero findings and exits 
 
 None of this comes from Blizzard's generated documentation, which carries no marker for aura secrecy. The 12.1 behaviour is published only in the patch notes, so these rules seed their taint from a list transcribed there, and `--patch` selects whether that list is active.
 
-### The 12.1.5 surface
+</details>
+
+<details>
+<summary><strong>Worked examples: Patch 12.1.5 forbidden aspects &amp; protected cooldowns (WSL019-WSL021)</strong></summary>
 
 Patch 12.1.5 gave `CustomAuraButton` Pandemic-triggered animations, and paid for them with two new forbidden aspects: *"`QueryAnimationProgress`: prevents querying the progress of an animation or whether it is running"* and *"`AddAnimations`: prevents animations from being added or reparented."* The same notes close the cooldown APIs: *"the `SetCooldown` and `Clear` cooldown APIs can no longer be called from tainted code when the cooldown frame itself is protected."*
 
@@ -134,7 +205,10 @@ $ npx wow-secret-lint --patch=auto ./OldAddon    # ## Interface: 120100
 0 errors, 0 warnings
 ```
 
-### The 12.1.7 surface
+</details>
+
+<details>
+<summary><strong>Worked examples: Patch 12.1.7 C_Intl lockdown &amp; GUID obfuscation (WSL006, WSL024)</strong></summary>
 
 Patch 12.1.7 revoked secret-value support from most `C_Intl` APIs (including `CompareStrings`, `IsNormalized`, and `GetDisplayName`) while keeping seven helpers (`ToUpper`, `ToLower`, `ToTitle`, `FoldCase`, `Normalize`, `FormatNumber`, and `Transliterate`), and replaced server and spawn IDs in creature, vehicle, pet, and gameobject GUIDs with session-only obfuscated values.
 
@@ -161,7 +235,10 @@ test/fixtures/worked-example-1217/Core/Intl.lua:3:35  warning  WSL006  secret va
 
 Under `--patch=12.1.5` the same addon reports `0 errors, 0 warnings`. Note that `UnitName()` is in the conditional tier (`SecretWhenUnitNameIdentityRestricted`), so passing `UnitName('target')` to `C_Intl.CompareStrings` reports `WSL006` when `--conditional=warn` (or `error`) is enabled.
 
-### Gating CI on new findings only
+</details>
+
+<details>
+<summary><strong>Gating CI on new findings only (--baseline / --write-baseline)</strong></summary>
 
 Nine of the twelve addons measured below fail CI on the default settings, some with over a hundred findings. Nobody adopts a linter that way. Record what is there today and gate on what is new:
 
@@ -178,7 +255,10 @@ $ npx wow-secret-lint --strict --baseline=baseline.json Core/UnitFrame.lua
 
 The baseline keys each finding on file, rule and message with a count, never on line and column, so editing code above a known finding does not resurface it. The message already names the value and the API it came from, which is what makes that stable. A third identical finding in a file that had two is reported; an entry that matches nothing any more is counted and the summary line says to re-record. Paths are relative to where you run, so record and lint from the same directory. Commit the file next to your `.toc`; the GitHub Action takes it through the `baseline` input.
 
-### Verified autofix
+</details>
+
+<details>
+<summary><strong>Verified autofix (--fix / --fix-dry-run / --verify-sim)</strong></summary>
 
 For high-confidence secret-taint findings (`WSL001`-`WSL007`, `WSL010`, `WSL012`, `WSL013`, `WSL022`), `--fix-dry-run` previews and `--fix` applies verified rewrites:
 
@@ -195,6 +275,11 @@ Two rewrite families are synthesized using exact AST character ranges so surroun
 
 Every synthesized edit is verified in a closed loop before acceptance: the patched source is re-parsed with `luaparse`, re-analyzed under the same cross-file `.toc` context to prove the target finding clears with zero new findings introduced, and optionally executed through `wow-addon-sim` (`--verify-sim`). Any edit that fails verification is rejected and reported cleanly without touching disk. Non-guardable rules (`WSL008`, `WSL014`, `WSL018`, `WSL024`, etc.) are left untouched and reported as not auto-fixable.
 
+</details>
+
+<details>
+<summary><strong>Exit codes &amp; WoW Forever removal suppression</strong></summary>
+
 ### Exit codes
 
 | Code | Meaning |
@@ -205,9 +290,9 @@ Every synthesized edit is verified in a closed loop before acceptance: the patch
 
 ### WoW Forever and the removal list
 
-Forever has secret values, so every secret rule applies to it unchanged. What it did not inherit is retail's *removals*. Of the symbols the 12.1 notes list as removed, a good many are still present in the Forever client — `GetWeaponEnchantInfo`, `GetInventorySlotInfo`, `getglobal` and `setglobal` among them. Reporting those against a Forever addon points at a function sitting right there in the client.
+Forever has secret values, so every secret rule applies to it unchanged. What it did not inherit is retail's *removals*. Of the symbols the 12.1 notes list as removed, a good many are still present in the Forever client: `GetWeaponEnchantInfo`, `GetInventorySlotInfo`, `getglobal` and `setglobal` among them. Reporting those against a Forever addon points at a function sitting right there in the client.
 
-So when every `## Interface` id a target declares is a Forever one, `WSL014`-class findings are checked against the Forever client before being reported, and suppressed for symbols it still has. A `.toc` that lists a retail id as well — `## Interface: 120100, 16001` — keeps them, because that file does load on a client where the symbol is genuinely gone. The JSON report names which surface was used in its `flavour` field.
+So when every `## Interface` id a target declares is a Forever one, `WSL014`-class findings are checked against the Forever client before being reported, and suppressed for symbols it still has. A `.toc` that lists a retail id as well (`## Interface: 120100, 16001`) keeps them, because that file does load on a client where the symbol is genuinely gone. The JSON report names which surface was used in its `flavour` field.
 
 The presence data in `data/forever-presence.json` is a scan of a running Forever client, not generated documentation, so it carries no type or secrecy information and is used for nothing but this existence question. Rebuild it with:
 
@@ -215,6 +300,35 @@ The presence data in `data/forever-presence.json` is a scan of a running Forever
 node scripts/forever-presence.mjs <forever_api.json>
 ```
 
+</details>
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+    <img alt="" src=".github/assets/divider-light.svg" width="100%">
+  </picture>
+</p>
+
+<a id="pipeline"></a>
+## Pipeline
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pipeline-dark.svg">
+    <img alt="wow-secret-lint 5-stage analysis pipeline: Discover, Parse, Analyze, Baseline/Fix, Report" src=".github/assets/pipeline-light.svg" width="100%">
+  </picture>
+</p>
+
+Each run walks retail `.toc` manifests and XML `<Script>`/`<Include>` entries in load order, parses Lua with `luaparse` (retrying WoW's Lua 5.2 `break;` form on syntax fallback), runs 2-pass bounded-lattice taint summaries against the vendored Blizzard API snapshot (`12.1.7` build `71423`), optionally applies count-based baselines or closed-loop verified autofixes, and emits `stylish`, `json`, or GitHub annotation output.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+    <img alt="" src=".github/assets/divider-light.svg" width="100%">
+  </picture>
+</p>
+
+<a id="github-action"></a>
 ## GitHub Action
 
 If you already run [BigWigsMods/luacheck](https://github.com/BigWigsMods/luacheck), this sits next to it. Two lines:
@@ -248,7 +362,8 @@ Inputs:
 Outputs: `errors`, `warnings`. Read them off the step:
 `${{ steps.<id>.outputs.errors }}`.
 
-### Runner requirements
+<details>
+<summary><strong>Runner requirements (Node 24)</strong></summary>
 
 `action.yml` declares `runs.using: node24`. GitHub removes Node 20 from the
 Actions runners on **2026-09-23**, and an action still declaring `node20` does
@@ -266,6 +381,16 @@ Two runner setups cannot run Node 24:
 This applies to the Action only. The CLI still runs on Node 20 or newer, so
 `npx wow-secret-lint` on an ARM32 box is unaffected.
 
+</details>
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+    <img alt="" src=".github/assets/divider-light.svg" width="100%">
+  </picture>
+</p>
+
+<a id="rules"></a>
 ## Rules
 
 Every rule maps to one sentence Blizzard publishes. `wow-secret-lint --rules` prints the table with the source for each. WSL008, WSL012, WSL013, WSL014, WSL017, WSL018, WSL019, WSL020, WSL021 and WSL023 fail a build by default; the rest are warnings.
@@ -298,11 +423,12 @@ Every rule maps to one sentence Blizzard publishes. `wow-secret-lint --rules` pr
 
 WSL008 comes from the [12.0.0 API changes](https://warcraft.wiki.gg/wiki/Patch_12.0.0/API_changes): *"COMBAT_LOG_EVENT and COMBAT_LOG_EVENT_UNFILTERED will error when trying to register them."* Use `COMBAT_LOG_EVENT_INTERNAL_UNFILTERED` or the `C_CombatLog` namespace.
 
-WSL011 is retired, with the theory corrected by live play. `tostring` on a secret neither errors nor launders: the call is safe and the result still carries the secret marker, so comparing it errors in the live client while passing it to a display sink (`SetText`, `string.format`) renders fine. The analyzer models exactly that — tostring propagates taint to its result, so downstream compares fire WSL002 and downstream display stays clean. The id stays unused.
+WSL011 is retired, with the theory corrected by live play. `tostring` on a secret neither errors nor launders: the call is safe and the result still carries the secret marker, so comparing it errors in the live client while passing it to a display sink (`SetText`, `string.format`) renders fine. The analyzer models exactly that: tostring propagates taint to its result, so downstream compares fire WSL002 and downstream display stays clean. The id stays unused.
 
-WSL023 is the one rule whose trigger was confirmed by a crash rather than a sentence in the 12.x notes: `OnTooltipSetUnit` was deprecated in 10.0.2 and removed with the Midnight tooltip rewrite, and hooking it errors on the live client. The four `OnTooltipSet*` writes are flagged unless a `HasScript` guard covers the call — the workaround WhyHidden ships. `OnTooltipCleared` is deliberately absent from the list because nothing shows it was removed.
+WSL023 is the one rule whose trigger was confirmed by a crash rather than a sentence in the 12.x notes: `OnTooltipSetUnit` was deprecated in 10.0.2 and removed with the Midnight tooltip rewrite, and hooking it errors on the live client. The four `OnTooltipSet*` writes are flagged unless a `HasScript` guard covers the call, the workaround WhyHidden ships. `OnTooltipCleared` is deliberately absent from the list because nothing shows it was removed.
 
-### The 12.1 rules in detail
+<details>
+<summary><strong>The 12.1 rules in detail (WSL012-WSL018)</strong></summary>
 
 **WSL012** taints `C_UnitAuras.GetUnitAuras`, `GetUnitAuraInstanceIDs`, `GetAuraSlots`, the by-index/slot/instance queries (`GetAuraDataByIndex`, `GetAuraDataBySlot`, `GetAuraDataByAuraInstanceID`, `GetBuffDataByIndex`, `GetDebuffDataByIndex`) and the by-spell lookups (`GetAuraDataBySpellName`, `GetUnitAuraBySpellID`, `GetPlayerAuraBySpellID`, `GetCooldownAuraBySpellID`), since the notes say all of the UnitAura APIs return full secrets or nil. The by-index family additionally Lua-errors at the call itself while auras are secret, so any downstream use of its result is broken either way. Boolean tests on aura returns are never flagged: the value is a table or nil, and nil-checking it is how the new contract is meant to be consumed. The guard idiom DBM and BigWigs actually ship, `if not aura or issecretvalue(aura.name) then return end`, is credited in full: indexing one field inside a guard call is the test itself, and a guard naming any field vouches for the whole aura. Auras Blizzard explicitly flags as non-secret still come back readable; static analysis cannot know which spell IDs those are, so an unguarded read of one is still reported.
 
@@ -326,7 +452,10 @@ The rename is the minimal fix, but it is probably not the one you want. Reportin
 
 **WSL017** knows a local is an AuraContainer or AuraButton when it comes from `CreateFrame("AuraContainer", ...)`/`CreateFrame("AuraButton", ...)` or arrives as the `initializeFrame` callback parameter of `AddAuraGroup`/`AddAuraSlot`/`AddItemEnchantment`, and it follows the value into a table field, so `self.buttons[i] = button` keeps the type. On those it flags `SetScript`/`HookScript`, event registration, input calls (`EnableMouse`, `RegisterForClicks`, `Click`, ...) and focus queries (`IsMouseOver`, ...), naming the forbidden aspect each one trips. Construction itself is never flagged.
 
-### The 12.1.5 rules in detail
+</details>
+
+<details>
+<summary><strong>The 12.1.5 rules in detail (WSL019-WSL022)</strong></summary>
 
 **WSL019** and **WSL020** are the two forbidden aspects 12.1.5 added. The notes name them outright: *"`QueryAnimationProgress`: prevents querying the progress of an animation or whether it is running"* and *"`AddAnimations`: prevents animations from being added or reparented"*. Unlike the 12.1 aura rules, this surface is in Blizzard's generated documentation, so the method lists are not transcribed by hand: every affected method carries `ChecksForbiddenAspects`, and the snapshot keeps them keyed by widget system. That is 8 methods on `SimpleAnimAPI` and 8 on `SimpleAnimGroupAPI` for `QueryAnimationProgress`, and `SimpleAnimGroupAPI:CreateAnimation` plus `SimpleAnimAPI:SetParent` for `AddAnimations`. The second of those is the "or reparented" half, and it is checked on the `parent` argument rather than on the receiver.
 
@@ -369,7 +498,10 @@ The same build added two forbidden aspects with no rule behind them: `SetTexture
 
 Two more 12.1.5 notes change behaviour without leaving anything a static check can pin down. *"Castbar IDs are now unique per unit token, preventing addons from using them to compare units"*, so `castBarID` from `UnitCastingInfo("target")` no longer equals the one from `UnitCastingInfo("focus")` for the same caster. And *"The C_Intl.FindStringMatches and C_Intl.FindBreaks APIs now return 1-based indices"*, so code that added 1 to those byte offsets is now off by one. The snapshot documents neither, and a rule would have to guess which comparison or which `+ 1` was meant. In the corpus, Dominos, LittleWigs and Details' castbar compare a `castBarID` only against one stored for the same unit, which still works, and nothing calls either `C_Intl` function. Check those by hand if your addon relies on them.
 
-### The 12.1.7 rules in detail
+</details>
+
+<details>
+<summary><strong>The 12.1.7 rules in detail (C_Intl &amp; WSL024)</strong></summary>
 
 **C_Intl secret-value restriction (WSL006).** In 12.1.7, Blizzard reverted `SecretArguments` from `"AllowedWhenTainted"` back to `"AllowedWhenUntainted"` on every `C_Intl` function with arguments except seven: `ToUpper`, `ToLower`, `ToTitle`, `FoldCase`, `Normalize`, `FormatNumber`, and `Transliterate`. Under `--patch=12.1.7`, passing a non-container secret to any other `C_Intl` function (such as `CompareStrings`, `IsNormalized`, or `GetDisplayName`) reports `WSL006`, while `C_Intl.Transliterate` keeps `WSL022` unchanged. Under `--patch=12.1.5`, `CompareStrings` and its 12.1.5 peers remain allowed while `CreateLocaleContext` still reports `WSL006`.
 
@@ -377,7 +509,10 @@ Two more 12.1.5 notes change behaviour without leaving anything a static check c
 
 It is a warning rather than an error because the obfuscated values *"are stable and unique within the current client session"*. Code that only uses a spawn ID to tell two mobs apart in the same session keeps working. What breaks is comparing the value with another client, saving it, or decoding it, which is exactly what layer detection and server-ID lookups did. WSL024 follows a GUID only from `UnitGUID()` in the same file: a GUID that arrives as a function parameter, from the combat log, or from another file is not tracked.
 
-### What it will never flag
+</details>
+
+<details>
+<summary><strong>What it will never flag</strong></summary>
 
 The wiki has an explicit allowed list, and flagging any of it is a false positive that gets a linter uninstalled. Each of these has a passing negative test in `test/`:
 
@@ -389,7 +524,10 @@ The wiki has an explicit allowed list, and flagging any of it is a false positiv
 
 That last one is why WSL007 checks the documented return type before it fires. `UnitInRange` returns a `bool` and is `SecretReturns = true`, so `if UnitInRange(u) then` is an error. `UnitHealth` returns a `number`, so `if hp then` is silent.
 
-### Guards
+</details>
+
+<details>
+<summary><strong>Guards &amp; custom wrapper flags</strong></summary>
 
 Taint is cleared inside a branch guarded by `issecretvalue`, `canaccessvalue`, `issecrettable`, `canaccesstable` or `hasanysecretvalues`, by a frame's `HasSecretValues` / `HasSecretAspect`, and at any `scrubsecretvalues` or `secretwrap` boundary. `and`-chains, `else` branches and early returns all work:
 
@@ -404,7 +542,10 @@ Almost every real addon wraps the raw guards. KkthnxUI ships `IsSecret`, BigWigs
 npx wow-secret-lint ./MyAddon --secret-guard=IsLocked --access-guard=CanRead
 ```
 
-### Conditionally secret APIs
+</details>
+
+<details>
+<summary><strong>Conditionally secret APIs (--conditional=warn|error)</strong></summary>
 
 Blizzard marks a second tier in the generated docs: functions that return a secret only while a specific restriction is active. `C_Spell.GetSpellCooldown` carries `SecretWhenCooldownsRestricted`; `C_LFGList.GetSearchResultInfo` carries `SecretInChatMessagingLockdown`; `UnitGUID`, `UnitName` and `UnitClass` carry `SecretWhenUnitIdentityRestricted`. In practice that means "secret in PvP, in restricted instances, and for non-player or pet units in combat". Your code works fine right up until it does not.
 
@@ -435,7 +576,26 @@ Talents.lua:13:5  warning  WSL002  comparison of a secret value: 'cooldown.start
 
 That is [BtWLoadouts#67](https://github.com/Breeni/BtWLoadouts/issues/67), reduced to its shape.
 
-## Measured on real addons
+</details>
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+    <img alt="" src=".github/assets/divider-light.svg" width="100%">
+  </picture>
+</p>
+
+<a id="telemetry"></a>
+## Telemetry
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/metrics-dark.svg">
+    <img alt="Measured corpus findings across 12 real retail WoW addons (1,997 Lua files)" src=".github/assets/metrics-light.svg" width="100%">
+  </picture>
+</p>
+
+### Measured on real addons
 
 Run against 12 real retail addons (BigWigs, LittleWigs, DBM, WeakAuras, Details, SpartanUI, KkthnxUI, oUF, Bartender4, Premade Groups Filter, BtWLoadouts, AdvancedInterfaceOptions), 1,997 Lua files reachable from a retail `.toc`. Re-measured with 1.11.0 on 2026-12-05:
 
@@ -476,7 +636,9 @@ Contamination from Classic-flavour code is 0, checked by resolving every retail 
 
 SpartanUI's `libs/oUF_Classic` and `libs/LibClassicDurations` do get flagged and that is correct: its single `.toc` declares `## Interface: 120100, 50504, 38002, 20506, 11509`, so those libraries are listed for retail too. Blizzard's own `BlizzardInterfaceCode` is in the corpus only as a parser stress test, 2,128 retail files with 0 parse errors, since its code runs untainted and cannot violate these rules.
 
-## The open question on severity
+<a id="the-open-question-on-severity"></a>
+<details>
+<summary><strong>The open question on severity (12.0 SecretReturns tier)</strong></summary>
 
 This section is about the 12.0-era `SecretReturns` tier (WSL001-WSL007 on `UnitHealth` and friends), which stays a warning by default. It does not apply to WSL012/WSL013: those rest on the 12.1 notes stating the behaviour in plain language, not on a documentation marker whose runtime meaning is unconfirmed.
 
@@ -492,8 +654,20 @@ Three explanations fit, and this project cannot currently tell them apart:
 
 Settling it needs someone to run a flagged line in game and watch what happens, which is not something static analysis can do. This is why the default gates on `WSL008` alone. Registration errors are deterministic and documented. Everything else is reported as "this contradicts Blizzard's documentation", which is useful to know and is not the same as "this will break". If you confirm behaviour either way in game, please open an issue. That single data point is worth more than everything else in this README.
 
+</details>
 
-## Configuration
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+    <img alt="" src=".github/assets/divider-light.svg" width="100%">
+  </picture>
+</p>
+
+<a id="reference"></a>
+## Reference
+
+<details>
+<summary><strong>Configuration (all CLI flags)</strong></summary>
 
 ```
 --format=<stylish|json|github>  output format (default: stylish)
@@ -518,7 +692,10 @@ Settling it needs someone to run a flagged line in game and watch what happens, 
 --version                       the version, then the snapshot patch and build it runs against
 ```
 
-## Where the data comes from
+</details>
+
+<details>
+<summary><strong>Where the data comes from (Blizzard API snapshot)</strong></summary>
 
 `data/api-snapshot.json` is built from Blizzard's generated API documentation, mirrored at [Gethe/wow-ui-source](https://github.com/Gethe/wow-ui-source). The current snapshot is patch **12.1.7, build 71319**, rebuilt from that mirror's `12.1.7` tag, and carries **10,674 documented functions and 779 structures**: 21 with `SecretReturns = true`, 336 conditionally secret, and per-field `NeverSecret` markers on 20 structures. It also carries the widget markers the 12.1.5 rules read, `ChecksForbiddenAspects` and `IsProtectedFunction`, keyed by widget system because method names collide across widget types, and the preconditions Blizzard documents under `Predicates`, which is where WSL022 finds `TransliteratorAllowed`.
 
@@ -572,7 +749,10 @@ wow-secret-lint: @12.1.0 is still 12.1.0 (build 69933), older than the vendored 
 
 The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot: Blizzard's generated documentation carries no marker for it, only the patch notes describe it, so the WSL012/WSL013 API lists live in `src/rules.mjs` with the source quoted, and `--patch` gates them. The 12.1.5 rules are the other way round. Blizzard does mark those in the generated docs, so WSL019 and WSL020 read their method lists out of the snapshot, WSL021 reads the six `IsProtectedFunction` cooldown methods out of it, and WSL022 reads the precondition off `C_Intl.Transliterate`; only the question of *which objects* carry the aspects lives in `src/rules.mjs`. There is one snapshot, and `--snapshot`/`--refresh` behave the same under every patch.
 
-## Limitations and non-goals
+</details>
+
+<details>
+<summary><strong>Limitations and non-goals</strong></summary>
 
 - **Verified autofix is opt-in (`--fix` / `--fix-dry-run`) and strictly conservative.** Only high-confidence taint findings that clear under closed-loop re-analysis (and optional `wow-addon-sim` verification) are rewritten; architectural migrations such as `WSL008`, `WSL014`, and `WSL018` remain manual.
 - **No runtime component and no in-game addon.** This is a build-time linter.
@@ -585,7 +765,10 @@ The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot:
 - **`string.format` output is not tracked as secret.** The wiki names it as the sanctioned way to render a secret, and following it would flood every `SetText` call site. The trade is a known blind spot on `#string.format(...)`.
 - A `.toc` listing a file that is not on disk warns and keeps going. A file that will not parse is reported and the run exits 2.
 
-## Tests
+</details>
+
+<details>
+<summary><strong>Tests &amp; real-world regression fixtures (396 tests)</strong></summary>
 
 ```bash
 npm test
@@ -606,9 +789,14 @@ npm test
 
 Each fixture reproduces the shape of the reported defect, not the exact runtime taint chain, and every one carries an `expected.json` pinning the rule id, line, severity and originating API. The header comment in each `input.lua` quotes the original trace.
 
-## Contributing
+</details>
+
+<details>
+<summary><strong>Contributing</strong></summary>
 
 A false positive is a bug and worth an issue. Include the Lua, the rule id, and what the API actually returns. A rule that fires on correct code is worse than a rule that misses.
+
+</details>
 
 ## License
 

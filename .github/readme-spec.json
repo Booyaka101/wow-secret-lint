@@ -1,0 +1,67 @@
+{
+  "title": "wow-secret-lint",
+  "repo_slug": "wow-secret-lint",
+  "category": "LINT / STATIC ANALYSIS",
+  "meta_right": "v1.13.0 · NODE 20+ · MIT",
+  "tagline": "Static analysis for WoW retail addons. Maps secret-value API taint and gates CI on documented breaks.",
+  "schematic": "lint",
+  "status": "ok",
+  "metrics": [
+    ["PATCH SURFACE", "12.1.7 / build 71423"],
+    ["RULESET", "23 rules (WSL001-024)"],
+    ["API SNAPSHOT", "10,674 fn / 779 str"],
+    ["TEST SUITE", "396 tests (17 files)"]
+  ],
+  "buttons": [
+    {"label": "INSTALL / CLI", "primary": true},
+    {"label": "GITHUB ACTION"},
+    {"label": "RELEASE v1.13.0"}
+  ],
+  "pipeline": [
+    {
+      "title": "Discover",
+      "lines": ["Parse retail .toc", "Follow XML includes"]
+    },
+    {
+      "title": "Parse",
+      "lines": ["Lua 5.1 AST (luaparse)", "Retry 5.2 break syntax"]
+    },
+    {
+      "title": "Analyze",
+      "lines": ["2-pass taint summaries", "Blizzard API snapshot"],
+      "accent": true
+    },
+    {
+      "title": "Baseline / Fix",
+      "lines": ["Stable count baseline", "Verified autofix loop"]
+    },
+    {
+      "title": "Report",
+      "lines": ["stylish / json / github", "Exit 0, 1, or 2"]
+    }
+  ],
+  "telemetry_chart": {
+    "subtitle": "12 REAL ADDONS / 1,997 LUA FILES (v1.11.0)",
+    "rows": [
+      {"label": "WSL012 (12.1 auras)", "pct": 1.0, "value": "168 findings (error)", "tone": "accent"},
+      {"label": "WSL013 (12.1 identity)", "pct": 0.92, "value": "155 findings (error)", "tone": "accent"},
+      {"label": "WSL018 (aura call err)", "pct": 0.21, "value": "36 findings (error)", "tone": "neutral"},
+      {"label": "Clean retail addons", "pct": 0.25, "value": "3 of 12 pass default", "tone": "forest"}
+    ]
+  },
+  "demo": {
+    "title": "wow-secret-lint · bash",
+    "lines": [
+      {"kind": "cmd", "text": "npx wow-secret-lint Core/Auras.lua"},
+      {"kind": "accent", "text": "Core/Auras.lua:1:63  error  WSL012  length operator (#) on a secret value: 'auras'"},
+      {"kind": "accent", "text": "Core/Auras.lua:1:78  error  WSL012  indexed access on a secret value: 'auras'"},
+      {"kind": "dim", "text": "2 errors, 0 warnings  (exit 1)"},
+      {"kind": "cmd", "text": "npx wow-secret-lint --patch=12.0 Core/Auras.lua"},
+      {"kind": "ok", "text": "0 errors, 0 warnings  (exit 0)"}
+    ]
+  },
+  "telemetry": {
+    "github_release": true,
+    "npm": "wow-secret-lint"
+  }
+}
