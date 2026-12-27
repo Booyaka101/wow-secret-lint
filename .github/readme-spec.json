@@ -2,7 +2,7 @@
   "title": "wow-secret-lint",
   "repo_slug": "wow-secret-lint",
   "category": "LINT / STATIC ANALYSIS",
-  "meta_right": "v1.13.0 · NODE 20+ · MIT",
+  "meta_right": "v1.13.1 · NODE 20+ · MIT",
   "tagline": "Static analysis for WoW retail addons. Maps secret-value API taint and gates CI on documented breaks.",
   "schematic": "lint",
   "status": "ok",
@@ -15,7 +15,7 @@
   "buttons": [
     {"label": "INSTALL / CLI", "primary": true},
     {"label": "GITHUB ACTION"},
-    {"label": "RELEASE v1.13.0"}
+    {"label": "RELEASE v1.13.1"}
   ],
   "pipeline": [
     {

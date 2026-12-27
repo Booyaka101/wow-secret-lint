@@ -18,10 +18,10 @@
       <img alt="GITHUB ACTION" src=".github/assets/btn-2-light.svg" height="34">
     </picture>
   </a>&nbsp;
-  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.13.0">
+  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.13.1">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg">
-      <img alt="RELEASE v1.13.0" src=".github/assets/btn-3-light.svg" height="34">
+      <img alt="RELEASE v1.13.1" src=".github/assets/btn-3-light.svg" height="34">
     </picture>
   </a>
 </p>
