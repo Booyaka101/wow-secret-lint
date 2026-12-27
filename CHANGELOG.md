@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.1 - 2026-12-27
+
+### Changed
+
+- Refreshed `data/api-snapshot.json` from `Gethe/wow-ui-source@12.1.7` (build 71586) (#31).
+- Upgraded `README.md` to the Booyaka Instrument kit with animated SVG assets and telemetry workflow (#32).
+
 ## 1.13.0 - 2026-12-20
 
 ### Added
