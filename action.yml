@@ -35,4 +35,4 @@ outputs:
 
 runs:
   using: 'node24'
-  main: 'action/index.mjs'
+  main: 'dist/action/index.js'

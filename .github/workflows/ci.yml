@@ -19,34 +19,38 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Verify committed dist/ matches TypeScript sources
+        run: git diff --exit-code dist/
       - run: npm test
       - name: Acceptance - clean fixture exits 0
-        run: node bin/wow-secret-lint.mjs test/fixtures/clean
+        run: node dist/bin/wow-secret-lint.js test/fixtures/clean
       - name: Acceptance - 12.1 aura misuse exits 1
         run: >
           node -e "const r=require('child_process').spawnSync(process.execPath,
-          ['bin/wow-secret-lint.mjs','test/fixtures/worked-example-121/Core/Auras.lua']);
+          ['dist/bin/wow-secret-lint.js','test/fixtures/worked-example-121/Core/Auras.lua']);
           if(r.status!==1)throw new Error('expected exit 1, got '+r.status)"
       - name: Acceptance - patch 12.0 pins the old surface
-        run: node bin/wow-secret-lint.mjs --patch=12.0 test/fixtures/worked-example-121/Core/Auras.lua
+        run: node dist/bin/wow-secret-lint.js --patch=12.0 test/fixtures/worked-example-121/Core/Auras.lua
       - name: Acceptance - 12.1.5 forbidden aspects and protected cooldowns exit 1
         run: >
           node -e "const r=require('child_process').spawnSync(process.execPath,
-          ['bin/wow-secret-lint.mjs','test/fixtures/worked-example-1215'],{encoding:'utf8'});
+          ['dist/bin/wow-secret-lint.js','test/fixtures/worked-example-1215'],{encoding:'utf8'});
           if(r.status!==1)throw new Error('expected exit 1, got '+r.status);
           for(const id of ['WSL019','WSL020','WSL021'])
           if(!r.stdout.includes(id))throw new Error('missing '+id);
           console.log(r.stdout.trim())"
       - name: Acceptance - patch 12.1 pins the pre-12.1.5 surface
-        run: node bin/wow-secret-lint.mjs --patch=12.1 test/fixtures/worked-example-1215
+        run: node dist/bin/wow-secret-lint.js --patch=12.1 test/fixtures/worked-example-1215
       - name: Acceptance - 12.1.7 C_Intl lockdown and GUID obfuscation warn
         run: >
           node -e "const r=require('child_process').spawnSync(process.execPath,
-          ['bin/wow-secret-lint.mjs','--format=json','test/fixtures/worked-example-1217'],{encoding:'utf8'});
+          ['dist/bin/wow-secret-lint.js','--format=json','test/fixtures/worked-example-1217'],{encoding:'utf8'});
           const ids=JSON.parse(r.stdout).findings.map(f=>f.ruleId).sort().join(',');
           if(ids!=='WSL006,WSL024')throw new Error('expected WSL006,WSL024, got '+ids);
           const old=require('child_process').spawnSync(process.execPath,
-          ['bin/wow-secret-lint.mjs','--patch=12.1.5','test/fixtures/worked-example-1217'],{encoding:'utf8'});
+          ['dist/bin/wow-secret-lint.js','--patch=12.1.5','test/fixtures/worked-example-1217'],{encoding:'utf8'});
           if(old.stdout.trim()!=='0 errors, 0 warnings')throw new Error('12.1.5 not clean: '+old.stdout);
           console.log(ids)"
       - name: Acceptance - snapshot has real Blizzard data
@@ -66,8 +70,9 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      - run: npm run build
       # The schema check, minus the stale runs.using enum. See
-      # scripts/validate-action.mjs for why the wrapper exists.
+      # scripts/validate-action.ts for why the wrapper exists.
       - run: npm run validate:action
 
   self-check:

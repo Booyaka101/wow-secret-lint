@@ -297,7 +297,7 @@ So when every `## Interface` id a target declares is a Forever one, `WSL014`-cla
 The presence data in `data/forever-presence.json` is a scan of a running Forever client, not generated documentation, so it carries no type or secrecy information and is used for nothing but this existence question. Rebuild it with:
 
 ```bash
-node scripts/forever-presence.mjs <forever_api.json>
+node dist/scripts/forever-presence.js <forever_api.json>
 ```
 
 </details>
@@ -747,7 +747,7 @@ rebuilding API snapshot from Gethe/wow-ui-source@12.1.0 ...
 wow-secret-lint: @12.1.0 is still 12.1.0 (build 69933), older than the vendored 12.1.5 (build 69952); left the snapshot alone. Pass --force to write it anyway.
 ```
 
-The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot: Blizzard's generated documentation carries no marker for it, only the patch notes describe it, so the WSL012/WSL013 API lists live in `src/rules.mjs` with the source quoted, and `--patch` gates them. The 12.1.5 rules are the other way round. Blizzard does mark those in the generated docs, so WSL019 and WSL020 read their method lists out of the snapshot, WSL021 reads the six `IsProtectedFunction` cooldown methods out of it, and WSL022 reads the precondition off `C_Intl.Transliterate`; only the question of *which objects* carry the aspects lives in `src/rules.mjs`. There is one snapshot, and `--snapshot`/`--refresh` behave the same under every patch.
+The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot: Blizzard's generated documentation carries no marker for it, only the patch notes describe it, so the WSL012/WSL013 API lists live in `src/rules.ts` with the source quoted, and `--patch` gates them. The 12.1.5 rules are the other way round. Blizzard does mark those in the generated docs, so WSL019 and WSL020 read their method lists out of the snapshot, WSL021 reads the six `IsProtectedFunction` cooldown methods out of it, and WSL022 reads the precondition off `C_Intl.Transliterate`; only the question of *which objects* carry the aspects lives in `src/rules.ts`. There is one snapshot, and `--snapshot`/`--refresh` behave the same under every patch.
 
 </details>
 
@@ -774,7 +774,7 @@ The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot:
 npm test
 ```
 
-396 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, verified `--fix` / `--fix-dry-run` guard synthesis, `C_CurveUtil` rewrites, and closed-loop rejection guardrails (`test/autofix.test.mjs`), 2-pass `.toc` cross-file taint summaries (`test/toc-taint.test.mjs`), `--probe-matrix` ingestion (`test/probe-matrix.test.mjs`), one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the 12.1.7 `C_Intl` allowlist and `WSL024` GUID parsing specs (`test/patch1217.test.mjs`, `test/fixtures/worked-example-1217/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
+396 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, verified `--fix` / `--fix-dry-run` guard synthesis, `C_CurveUtil` rewrites, and closed-loop rejection guardrails (`test/autofix.test.ts`), 2-pass `.toc` cross-file taint summaries (`test/toc-taint.test.ts`), `--probe-matrix` ingestion (`test/probe-matrix.test.ts`), one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the 12.1.7 `C_Intl` allowlist and `WSL024` GUID parsing specs (`test/patch1217.test.ts`, `test/fixtures/worked-example-1217/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
 
 | Fixture | Issue |
 | --- | --- |

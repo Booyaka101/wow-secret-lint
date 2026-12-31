@@ -23,15 +23,19 @@
     "static-analysis"
   ],
   "bin": {
-    "wow-secret-lint": "bin/wow-secret-lint.mjs"
+    "wow-secret-lint": "dist/bin/wow-secret-lint.js"
   },
+  "types": "./dist/src/index.d.ts",
   "exports": {
-    ".": "./src/index.mjs"
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
   },
   "files": [
-    "bin/",
-    "src/",
-    "action/",
+    "dist/bin/",
+    "dist/src/",
+    "dist/action/",
     "vendor/",
     "data/api-snapshot.json",
     "data/forever-presence.json",
@@ -44,16 +48,21 @@
     "node": ">=20"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint:self": "node bin/wow-secret-lint.mjs test/fixtures/clean",
-    "action": "node action/index.mjs",
-    "validate:action": "node scripts/validate-action.mjs"
+    "prepublishOnly": "npm run typecheck && npm run build && npm test",
+    "lint:self": "node dist/bin/wow-secret-lint.js test/fixtures/clean",
+    "action": "node dist/action/index.js",
+    "validate:action": "node dist/scripts/validate-action.js"
   },
   "dependencies": {
     "luaparse": "^0.3.1"
   },
   "devDependencies": {
     "@action-validator/cli": "^0.6.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
     "vitest": "^2.1.9"
   }
 }
