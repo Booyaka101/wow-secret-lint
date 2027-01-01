@@ -38,6 +38,13 @@ export declare function guardByName(name: string): GuardShape | null;
 export declare const SCRUBBERS: Set<string>;
 /** Calls the wiki explicitly blesses for secrets, or that live play proved safe. */
 export declare const ALLOWED_SINKS: Set<string>;
+/** Factory calls returning curve objects whose methods check SecretArguments. */
+export declare const CURVE_FACTORIES: Record<string, string>;
+/**
+ * Fallback SecretArguments for curve methods on pre-refresh snapshots where
+ * api.widgets omits secretArguments and flat api.functions keys collide across systems.
+ */
+export declare const CURVE_METHOD_SECRET_ARGUMENTS: Record<string, Record<string, string>>;
 export declare const COMBAT_LOG_EVENTS: Set<string>;
 export declare const COMBAT_LOG_REPLACEMENT = "use COMBAT_LOG_EVENT_INTERNAL_UNFILTERED or the C_CombatLog namespace instead";
 export declare const AURA_SECRET_APIS: Set<string>;

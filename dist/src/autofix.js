@@ -86,16 +86,6 @@ function staticPathOf(node) {
     }
     return null;
 }
-function numericLiteralValue(node) {
-    if (!node)
-        return null;
-    if (node.type === 'NumericLiteral')
-        return node.value;
-    if (node.type === 'UnaryExpression' && node.operator === '-' && node.argument.type === 'NumericLiteral') {
-        return -node.argument.value;
-    }
-    return null;
-}
 /** Pure side-effect-free argument safe to move into CreateColor() or EvaluateColorValueFromBoolean(). */
 function isPureValueExpr(node) {
     if (!node)
@@ -300,29 +290,6 @@ function extractBooleanCondition(cond) {
     }
     return null;
 }
-function extractThresholdCondition(cond) {
-    if (!cond || cond.type !== 'BinaryExpression')
-        return null;
-    const op = cond.operator;
-    const leftPath = staticPathOf(cond.left);
-    const rightPath = staticPathOf(cond.right);
-    const rightNum = numericLiteralValue(cond.right);
-    const leftNum = numericLiteralValue(cond.left);
-    // Normalize to `<expr> < <num>` or `<expr> >= <num>` so LuaCurveType.Step matches [t_k, t_{k+1}).
-    if (leftPath && rightNum !== null) {
-        if (op === '<')
-            return { expr: leftPath, op: '<', value: rightNum };
-        if (op === '>=')
-            return { expr: leftPath, op: '>=', value: rightNum };
-    }
-    if (rightPath && leftNum !== null) {
-        if (op === '>')
-            return { expr: rightPath, op: '<', value: leftNum };
-        if (op === '<=')
-            return { expr: rightPath, op: '>=', value: leftNum };
-    }
-    return null;
-}
 /**
  * Attempt to rewrite a secret-branching color/alpha `if` statement into a zero-branch
  * `C_CurveUtil` call.
@@ -375,51 +342,6 @@ function tryCurveUtilRewrite(stmt, source, stmtFindings, indent, indentUnit, nl)
                 strategy: 'curve-util-boolean-color',
                 summary: `rewrite secret boolean ${method} branch to C_CurveUtil.EvaluateColorFromBoolean(${cond.expr}, ...)`,
             };
-        }
-    }
-    if (kind === 'color') {
-        const condClauses = clauses.slice(0, -1);
-        const maybeParsed = condClauses.map((c) => extractThresholdCondition(c.condition));
-        if (maybeParsed.every((p) => p !== null)) {
-            const parsed = maybeParsed;
-            const { expr, op } = parsed[0];
-            if (secretPaths.has(expr) && parsed.every((p) => p.expr === expr && p.op === op)) {
-                const values = parsed.map((p) => p.value);
-                const points = [];
-                if (op === '<' && values.every((v, idx) => idx === 0 || v > values[idx - 1])) {
-                    const base = values[0] > 0 ? 0 : values[0] - 1;
-                    points.push({ x: base, args: calls[0].argTexts });
-                    for (let i = 0; i < values.length; i++) {
-                        points.push({ x: values[i], args: calls[i + 1].argTexts });
-                    }
-                }
-                else if (op === '>=' && values.every((v, idx) => idx === 0 || v < values[idx - 1])) {
-                    const lowest = values[values.length - 1];
-                    const base = lowest > 0 ? 0 : lowest - 1;
-                    points.push({ x: base, args: calls[calls.length - 1].argTexts });
-                    for (let i = values.length - 1; i >= 0; i--) {
-                        points.push({ x: values[i], args: calls[i].argTexts });
-                    }
-                }
-                if (points.length >= 2) {
-                    const inner = indent + indentUnit;
-                    const lines = [
-                        `do`,
-                        `${inner}local __wsl_curve = C_CurveUtil.CreateColorCurve()`,
-                        `${inner}__wsl_curve:SetType(Enum.LuaCurveType.Step)`,
-                        ...points.map((pt) => `${inner}__wsl_curve:AddPoint(${pt.x}, ${formatCreateColor(pt.args)})`),
-                        `${inner}${receiver}:${method}(__wsl_curve:EvaluateUnpacked(${expr}))`,
-                        `${indent}end`,
-                    ];
-                    return {
-                        start,
-                        end,
-                        replacement: lines.join(nl),
-                        strategy: 'curve-util-color-curve',
-                        summary: `rewrite secret numeric ${method} ladder to C_CurveUtil.CreateColorCurve()`,
-                    };
-                }
-            }
         }
     }
     return null;

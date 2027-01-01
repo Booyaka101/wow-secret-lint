@@ -243,6 +243,30 @@ export const ALLOWED_SINKS = new Set([
   'SetText',
 ]);
 
+/** Factory calls returning curve objects whose methods check SecretArguments. */
+export const CURVE_FACTORIES: Record<string, string> = {
+  'C_CurveUtil.CreateColorCurve': 'LuaColorCurveObjectAPI',
+  CreateColorCurve: 'LuaColorCurveObjectAPI',
+  'C_CurveUtil.CreateCurve': 'LuaCurveObjectAPI',
+  CreateCurve: 'LuaCurveObjectAPI',
+};
+
+/**
+ * Fallback SecretArguments for curve methods on pre-refresh snapshots where
+ * api.widgets omits secretArguments and flat api.functions keys collide across systems.
+ */
+export const CURVE_METHOD_SECRET_ARGUMENTS: Record<string, Record<string, string>> = {
+  LuaColorCurveObjectAPI: {
+    AddPoint: 'AllowedWhenUntainted',
+    Evaluate: 'AllowedWhenUntainted',
+    EvaluateUnpacked: 'AllowedWhenUntainted',
+  },
+  LuaCurveObjectAPI: {
+    AddPoint: 'AllowedWhenUntainted',
+    Evaluate: 'AllowedWhenUntainted',
+  },
+};
+
 export const COMBAT_LOG_EVENTS = new Set(['COMBAT_LOG_EVENT', 'COMBAT_LOG_EVENT_UNFILTERED']);
 
 export const COMBAT_LOG_REPLACEMENT =

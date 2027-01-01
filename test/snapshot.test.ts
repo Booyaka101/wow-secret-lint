@@ -194,6 +194,40 @@ describe('12.1.5 widget markers', () => {
     expect(index.widgets.SimpleAnimGroupAPI.SetParent.protected).toBeUndefined();
   });
 
+  it('records NotAllowed and AllowedWhenUntainted secretArguments per system in widgets', () => {
+    const doc = `
+local LuaColorCurveObjectAPI = {
+  Name = "LuaColorCurveObjectAPI",
+  Type = "ScriptObject",
+  Functions = {
+    { Name = "AddPoint", Type = "Function", SecretArguments = "AllowedWhenUntainted" },
+    { Name = "Evaluate", Type = "Function", SecretArguments = "AllowedWhenUntainted" },
+    { Name = "EvaluateUnpacked", Type = "Function", SecretArguments = "AllowedWhenUntainted" },
+    { Name = "ClearPoints", Type = "Function" },
+  },
+};
+local LuaCurveObjectAPI = {
+  Name = "LuaCurveObjectAPI",
+  Type = "ScriptObject",
+  Functions = {
+    { Name = "AddPoint", Type = "Function", SecretArguments = "NotAllowed" },
+    { Name = "Evaluate", Type = "Function", SecretArguments = "AllowedWhenUntainted" },
+    { Name = "AllowedHelper", Type = "Function", SecretArguments = "AllowedWhenTainted" },
+  },
+};
+APIDocumentation:AddDocumentationTable(LuaColorCurveObjectAPI);
+APIDocumentation:AddDocumentationTable(LuaCurveObjectAPI);
+`;
+    const index = buildIndex([extractFile(doc, 'CurveDocumentation.lua')]);
+    expect(index.widgets.LuaColorCurveObjectAPI.AddPoint.secretArguments).toBe('AllowedWhenUntainted');
+    expect(index.widgets.LuaColorCurveObjectAPI.Evaluate.secretArguments).toBe('AllowedWhenUntainted');
+    expect(index.widgets.LuaColorCurveObjectAPI.EvaluateUnpacked.secretArguments).toBe('AllowedWhenUntainted');
+    expect(index.widgets.LuaColorCurveObjectAPI.ClearPoints).toBeUndefined();
+    expect(index.widgets.LuaCurveObjectAPI.AddPoint.secretArguments).toBe('NotAllowed');
+    expect(index.widgets.LuaCurveObjectAPI.Evaluate.secretArguments).toBe('AllowedWhenUntainted');
+    expect(index.widgets.LuaCurveObjectAPI.AllowedHelper).toBeUndefined();
+  });
+
   it('reads the patch and build out of the mirror commit message', () => {
     expect(parseBuildMessage('12.1.5 (69594)')).toEqual({ patch: '12.1.5', build: 69594 });
     expect(parseBuildMessage('12.1.0 (69587)\n\nmore text')).toEqual({ patch: '12.1.0', build: 69587 });

@@ -55,6 +55,75 @@ describe('forbidden operations', () => {
     expect(ids('local hp = UnitHealth("t")\nlocal v = scrubsecretvalues(hp)\n')).toEqual([]);
   });
 
+  it('WSL006 flags tainted LuaColorCurveObject and LuaCurveObject method calls', () => {
+    const evalUnpacked = run(
+      'local hp = UnitHealth("target")\nlocal curve = C_CurveUtil.CreateColorCurve()\nbar:SetStatusBarColor(curve:EvaluateUnpacked(hp))\n',
+      { strict: true }
+    ).findings;
+    expect(evalUnpacked).toHaveLength(1);
+    expect(evalUnpacked[0].ruleId).toBe('WSL006');
+    expect(evalUnpacked[0].severity).toBe('error');
+    expect(evalUnpacked[0].line).toBe(3);
+    expect(evalUnpacked[0].message).toContain(
+      'secret value passed to curve:EvaluateUnpacked(), which is documented SecretArguments = "AllowedWhenUntainted" and addon code is always tainted'
+    );
+
+    expect(
+      ids('local hp = UnitHealth("target")\nlocal curve = C_CurveUtil.CreateColorCurve()\ncurve:AddPoint(hp, CreateColor(1, 0, 0, 1))\n')
+    ).toEqual(['WSL006@3']);
+    expect(
+      ids('local hp = UnitHealth("target")\nself.curve = C_CurveUtil.CreateColorCurve()\nself.curve:Evaluate(hp)\n')
+    ).toEqual(['WSL006@3']);
+    expect(
+      ids('local hp = UnitHealth("target")\nC_CurveUtil.CreateCurve():Evaluate(hp)\n')
+    ).toEqual(['WSL006@2']);
+    expect(
+      ids('local hp = UnitHealth("target")\nlocal curve = C_CurveUtil.CreateColorCurve()\ncurve:EvaluateUnpacked(hp)\n', { patch: '12.0' })
+    ).toEqual(['WSL006@3']);
+  });
+
+  it('WSL006 reads widget secretArguments when present on a refreshed snapshot', () => {
+    const refreshedApi: ApiSnapshot = {
+      ...api,
+      widgets: {
+        ...api.widgets,
+        LuaCurveObjectAPI: {
+          Evaluate: { secretArguments: 'NotAllowed' },
+        },
+      },
+    };
+    const res = analyzeSource(
+      'local hp = UnitHealth("target")\nlocal curve = C_CurveUtil.CreateCurve()\ncurve:Evaluate(hp)\n',
+      'x.lua',
+      refreshedApi,
+      { strict: true }
+    );
+    expect(res.findings).toHaveLength(1);
+    expect(res.findings[0].ruleId).toBe('WSL006');
+    expect(res.findings[0].message).toContain('SecretArguments = "NotAllowed"');
+  });
+
+  it('WSL006 respects guards, AllowedWhenTainted curve helpers, reassignment, and untracked tables', () => {
+    expect(
+      ids('local hp = UnitHealth("target")\nlocal curve = C_CurveUtil.CreateColorCurve()\nif not issecretvalue(hp) then curve:EvaluateUnpacked(hp) end\n')
+    ).toEqual([]);
+    expect(
+      ids('local secretBool = UnitInRange("target")\nC_CurveUtil.EvaluateColorFromBoolean(secretBool, c1, c2)\n')
+    ).toEqual([]);
+    expect(
+      ids('local hp = UnitHealth("target")\nlocal curve = C_CurveUtil.CreateColorCurve()\ncurve = {}\ncurve:Evaluate(hp)\n')
+    ).toEqual([]);
+    expect(
+      ids('local hp = UnitHealth("target")\nlocal myTable = { Evaluate = function() end }\nmyTable:Evaluate(hp)\n')
+    ).toEqual([]);
+    expect(
+      ids('local hp = UnitHealth("target")\nlocal curve = C_CurveUtil.CreateColorCurve()\ncurve:ClearPoints()\ncurve:EvaluateUnpacked(0.5)\n')
+    ).toEqual([]);
+    expect(
+      ids('local hp = UnitHealth("target")\nlocal function CreateCurve() return {} end\nlocal c = CreateCurve()\nc:Evaluate(hp)\n')
+    ).toEqual([]);
+  });
+
   // math.round and table.contains are indexed under their bare names too, and `round` is a
   // common helper name. The file's own function is what the call reaches.
   it('a function the file defines wins over a documented API of the same name', () => {

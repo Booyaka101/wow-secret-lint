@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.14.1 - 2027-01-01
+
+### Fixed
+
+- **Enforced `SecretArguments` (`WSL006`) on `LuaColorCurveObject` and `LuaCurveObject` methods.** Recorded `secretArguments` (`NotAllowed` and `AllowedWhenUntainted`) in `api.widgets` during snapshot indexing (`src/types.ts`, `src/apidata.ts`), tracked `C_CurveUtil.CreateColorCurve()` and `C_CurveUtil.CreateCurve()` receivers through `widgetOf` (locals, table fields, chained constructor calls, and cross-file bindings) across all patches, and resolved widget-method `secretArguments` on colon calls in `src/analyze.ts` with a fallback for pre-refresh snapshots where flat `api.functions` keys collide across `LuaColorCurveObjectAPI` and `LuaCurveObjectAPI`.
+- **Removed the `curve-util-color-curve` autofix rewrite (`src/autofix.ts`).** Blizzard marks `LuaColorCurveObject:Evaluate`, `EvaluateUnpacked`, and `AddPoint` as `AllowedWhenUntainted`, which caused ClearCombatText v0.5.0-beta.2 to error in game (#7, #8). Numeric threshold color ladders now fall back to scope-preserving `issecretvalue(...)` guards while boolean `C_CurveUtil.EvaluateColorFromBoolean` and `EvaluateColorValueFromBoolean` rewrites stay intact.
+
+### Changed
+
+- Synced `README.md` snapshot counts (`12.1.7` build `71586`, `10,676` functions), method-call limitation notes, `--fix` documentation, and test count (`406`).
+
 ## 1.14.0 - 2027-01-01
 
 ### Changed
