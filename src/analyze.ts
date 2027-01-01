@@ -21,6 +21,8 @@ import {
   guardByName,
   SCRUBBERS,
   ALLOWED_SINKS,
+  CURVE_FACTORIES,
+  CURVE_METHOD_SECRET_ARGUMENTS,
   COMBAT_LOG_EVENTS,
   COMBAT_LOG_REPLACEMENT,
   booleanTestSeverity,
@@ -1128,7 +1130,7 @@ class Analyzer {
           }
         }
       }
-      if (this.patch121) this.trackPatchState(target, i < inits.length ? inits[i] : null, scope);
+      this.trackPatchState(target, i < inits.length ? inits[i] : null, scope);
     });
     return null;
   }
@@ -1311,6 +1313,10 @@ class Analyzer {
       }
     }
 
+    const recvNode =
+      callee.method && node.base && node.base.type === 'MemberExpression' ? node.base.base : null;
+    const widgetType = recvNode ? this.widgetKindOf(recvNode, scope) : null;
+
     if (this.patch121) {
       if (!callee.method) {
         const removed = REMOVED_CALLS[name];
@@ -1324,9 +1330,7 @@ class Analyzer {
           );
         }
       } else {
-        const recvNode = node.base && node.base.type === 'MemberExpression' ? node.base.base : null;
         const recv = recvNode ? this.pathOf(recvNode) : null;
-        const widgetType = recvNode ? this.widgetKindOf(recvNode, scope) : null;
         const aspectMethods = widgetType ? FORBIDDEN_ASPECT_METHODS[widgetType] : null;
         const forbidden = aspectMethods ? aspectMethods[name] : null;
         if (forbidden) {
@@ -1377,6 +1381,8 @@ class Analyzer {
     }
 
     const entry = callee.method ? null : this.apiEntry(name);
+    const methodSystem = callee.method ? this.methodSystemOf(widgetType) : null;
+    const methodSecretArgs = methodSystem ? this.methodSecretArguments(methodSystem, name) : null;
     const intlMethod = !callee.method
       ? name.startsWith('C_Intl.')
         ? name.slice(7)
@@ -1384,10 +1390,10 @@ class Analyzer {
           ? name
           : null
       : null;
-    if (entry || (this.patch1217 && intlMethod !== null && !this.localFns.has(name))) {
+    if (entry || methodSecretArgs !== null || (this.patch1217 && intlMethod !== null && !this.localFns.has(name))) {
       if (entry && this.patch121) this.checkRenamedStructFields(entry, args);
       if (entry && this.patch1215) this.checkTransliterator(entry, name, args, argTaints);
-      let sa = entry ? entry.secretArguments : null;
+      let sa = entry ? entry.secretArguments : methodSecretArgs;
       if (intlMethod !== null && !this.localFns.has(name)) {
         if (this.patch1217) {
           if (C_INTL_1217_SECRET_ALLOWED.has(intlMethod)) sa = 'AllowedWhenTainted';
@@ -1401,20 +1407,8 @@ class Analyzer {
         intlMethod !== null &&
         intlMethod !== 'CreateLocaleContext' &&
         !C_INTL_1217_SECRET_ALLOWED.has(intlMethod);
-      for (let i = 0; i < args.length; i++) {
-        const t = argTaints[i];
-        if (!t || t.container) continue;
-        if (sa === 'NotAllowed') {
-          this.report('WSL006', args[i], `secret value passed to ${name}(), which is documented SecretArguments = "NotAllowed": ${this.describe(t)}`, { taint: t });
-        } else if (sa === 'AllowedWhenUntainted') {
-          const why = intl1217Removed
-            ? `where Patch 12.1.7 removed secret-value support from C_Intl.${intlMethod} (only ${C_INTL_1217_ALLOWED_LIST} accept secrets)`
-            : `which is documented SecretArguments = "AllowedWhenUntainted" and addon code is always tainted`;
-          this.report('WSL006', args[i], `secret value passed to ${name}(), ${why}: ${this.describe(t)}`, { taint: t });
-        } else {
-          this.markUse(t, true);
-        }
-      }
+      const displayName = callee.method && callee.recvPath ? `${callee.recvPath}:${name}` : name;
+      this.checkSecretArguments(displayName, sa, args, argTaints, intl1217Removed ? intlMethod : null);
       return;
     }
 
@@ -1451,6 +1445,34 @@ class Analyzer {
     for (const t of argTaints) this.markUse(t, false);
   }
 
+  checkSecretArguments(
+    displayName: string,
+    secretArgs: string | null,
+    args: LuaExpression[],
+    argTaints: Array<Taint | null>,
+    intl1217RemovedMethod: string | null
+  ): void {
+    for (let i = 0; i < args.length; i++) {
+      const t = argTaints[i];
+      if (!t || t.container) continue;
+      if (secretArgs === 'NotAllowed') {
+        this.report(
+          'WSL006',
+          args[i],
+          `secret value passed to ${displayName}(), which is documented SecretArguments = "NotAllowed": ${this.describe(t)}`,
+          { taint: t }
+        );
+      } else if (secretArgs === 'AllowedWhenUntainted') {
+        const why = intl1217RemovedMethod
+          ? `where Patch 12.1.7 removed secret-value support from C_Intl.${intl1217RemovedMethod} (only ${C_INTL_1217_ALLOWED_LIST} accept secrets)`
+          : `which is documented SecretArguments = "AllowedWhenUntainted" and addon code is always tainted`;
+        this.report('WSL006', args[i], `secret value passed to ${displayName}(), ${why}: ${this.describe(t)}`, { taint: t });
+      } else {
+        this.markUse(t, true);
+      }
+    }
+  }
+
   // ----------------------------------------------------------- patch 12.1.5 checks
 
   constString(node: LuaExpression | null | undefined): string | null {
@@ -1479,10 +1501,39 @@ class Analyzer {
     return node.type === 'MemberExpression' ? node.identifier.name : this.constString(node.index);
   }
 
+  curveKindFrom(node: LuaExpression): string | null {
+    if (node.type !== 'CallExpression') return null;
+    const callee = this.calleeName(node);
+    if (!callee || callee.method || this.localFns.has(callee.name)) return null;
+    return Object.prototype.hasOwnProperty.call(CURVE_FACTORIES, callee.name) ? CURVE_FACTORIES[callee.name] : null;
+  }
+
+  methodSystemOf(kind: string | null): string | null {
+    if (!kind) return null;
+    if (Object.prototype.hasOwnProperty.call(ANIMATION_SYSTEMS, kind)) return ANIMATION_SYSTEMS[kind];
+    if (kind === 'ProtectedCooldown' || kind === 'HookedCooldown') return COOLDOWN_SYSTEM;
+    if (this.api.widgets && Object.prototype.hasOwnProperty.call(this.api.widgets, kind)) return kind;
+    if (Object.prototype.hasOwnProperty.call(CURVE_METHOD_SECRET_ARGUMENTS, kind)) return kind;
+    return null;
+  }
+
+  methodSecretArguments(system: string, name: string): string | null {
+    const widgetMeta = this.widgetMethod(system, name);
+    if (widgetMeta && widgetMeta.secretArguments) return widgetMeta.secretArguments;
+    const fnEntry = Object.prototype.hasOwnProperty.call(this.api.functions, name) ? this.api.functions[name] : null;
+    if (fnEntry && fnEntry.system === system && fnEntry.secretArguments) return fnEntry.secretArguments;
+    const fallback = Object.prototype.hasOwnProperty.call(CURVE_METHOD_SECRET_ARGUMENTS, system)
+      ? CURVE_METHOD_SECRET_ARGUMENTS[system]
+      : null;
+    return fallback && Object.prototype.hasOwnProperty.call(fallback, name) ? fallback[name] : null;
+  }
+
   widgetKindOf(node: LuaExpression | null | undefined, scope: Scope): string | null {
     if (!node) return null;
     const path = this.pathOf(node);
     if (path && this.widgetOf.has(path)) return this.widgetOf.get(path)!;
+    const curve = this.curveKindFrom(node);
+    if (curve) return curve;
     if (!this.patch1215) return null;
     if (node.type === 'Identifier' && scope && scope.lookupScope(node.name)) return null;
     const global = this.globalName(node);
@@ -1832,26 +1883,36 @@ class Analyzer {
   ): void {
     const path = target.type === 'Identifier' ? target.name : this.pathOf(target);
     if (!path) return;
-    if (target.type === 'MemberExpression') {
+    if (this.patch121 && target.type === 'MemberExpression') {
       const basePath = this.pathOf(target.base);
       const fields = basePath ? this.tableFields.get(basePath) : undefined;
       if (fields) fields.set(target.identifier.name, target);
     }
     this.widgetOf.delete(path);
-    this.tableFields.delete(path);
-    this.stringConst.delete(path);
-    this.animationOwner.delete(path);
-    if (!init) return;
-    const constant = this.constString(init);
-    if (constant !== null) {
-      this.stringConst.set(path, constant);
-      return;
+    if (this.patch121) {
+      this.tableFields.delete(path);
+      this.stringConst.delete(path);
+      this.animationOwner.delete(path);
     }
-    if (init.type === 'TableConstructorExpression') {
-      this.tableFields.set(path, constructorFields(init));
-      return;
+    if (!init) return;
+    if (this.patch121) {
+      const constant = this.constString(init);
+      if (constant !== null) {
+        this.stringConst.set(path, constant);
+        return;
+      }
+      if (init.type === 'TableConstructorExpression') {
+        this.tableFields.set(path, constructorFields(init));
+        return;
+      }
     }
     if (init.type === 'CallExpression') {
+      const curve = this.curveKindFrom(init);
+      if (curve) {
+        this.widgetOf.set(path, curve);
+        return;
+      }
+      if (!this.patch121) return;
       const callee = this.calleeName(init);
       if (callee && !callee.method && callee.name === 'CreateFrame') {
         const kind = this.createFrameKind(init.arguments);

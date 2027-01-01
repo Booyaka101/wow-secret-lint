@@ -293,13 +293,16 @@ export function buildIndex(files, meta = {}) {
                 secretReturnCount += 1;
             else if (fn.conditional)
                 conditionalCount += 1;
-            if (fn.system && (fn.aspects || fn.protectedFunction)) {
+            const restrictedSecretArgs = fn.secretArguments === 'NotAllowed' || fn.secretArguments === 'AllowedWhenUntainted';
+            if (fn.system && (fn.aspects || fn.protectedFunction || restrictedSecretArgs)) {
                 const bucket = (widgets[fn.system] ??= {});
                 const rec = {};
                 if (fn.aspects)
                     rec.aspects = fn.aspects;
                 if (fn.protectedFunction)
                     rec.protected = true;
+                if (restrictedSecretArgs)
+                    rec.secretArguments = fn.secretArguments;
                 bucket[fn.name] = rec;
             }
             const qualified = fn.namespace ? `${fn.namespace}.${fn.name}` : fn.name;

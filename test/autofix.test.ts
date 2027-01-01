@@ -181,7 +181,7 @@ describe('autofixSource: C_CurveUtil zero-branch rewrites', () => {
     expect(res.patchedSource).toContain('frame:SetAlpha(C_CurveUtil.EvaluateColorValueFromBoolean(inRange, 1, 0.35))');
   });
 
-  it('rewrites ascending threshold color ladder to C_CurveUtil.CreateColorCurve()', async () => {
+  it('falls back to issecretvalue() guard on ascending numeric threshold color ladder instead of CreateColorCurve()', async () => {
     const src = [
       'local hp = UnitHealth("target")',
       'if hp < 20 then',
@@ -196,34 +196,47 @@ describe('autofixSource: C_CurveUtil zero-branch rewrites', () => {
 
     const res = await autofixSource(src, 'HealthBar.lua', api, { strict: true });
     expect(res.afterCount).toBe(0);
-    expect(res.applied[0].strategy).toBe('curve-util-color-curve');
-    expect(res.patchedSource).toContain('C_CurveUtil.CreateColorCurve()');
-    expect(res.patchedSource).toContain('__wsl_curve:SetType(Enum.LuaCurveType.Step)');
-    expect(res.patchedSource).toContain('__wsl_curve:AddPoint(0, CreateColor(1, 0, 0, 1))');
-    expect(res.patchedSource).toContain('__wsl_curve:AddPoint(20, CreateColor(1, 1, 0, 1))');
-    expect(res.patchedSource).toContain('__wsl_curve:AddPoint(50, CreateColor(0, 1, 0, 1))');
-    expect(res.patchedSource).toContain('bar:SetStatusBarColor(__wsl_curve:EvaluateUnpacked(hp))');
+    expect(res.applied[0].strategy).toBe('issecretvalue-guard');
+    expect(res.patchedSource).toContain('if not issecretvalue(hp) then');
+    expect(res.patchedSource).not.toContain('CreateColorCurve');
+    expect(res.patchedSource).not.toContain('EvaluateUnpacked');
   });
 
-  it('rewrites descending >= threshold ladder into ascending curve points', async () => {
+  it('rejects a custom synthesizer emitting curve:EvaluateUnpacked(hp) via closed-loop WSL006 verification', async () => {
     const src = [
       'local hp = UnitHealth("target")',
-      'if hp >= 50 then',
-      '  bar:SetStatusBarColor(0, 1, 0)',
-      'elseif hp >= 20 then',
-      '  bar:SetStatusBarColor(1, 1, 0)',
-      'else',
+      'if hp < 20 then',
       '  bar:SetStatusBarColor(1, 0, 0)',
+      'else',
+      '  bar:SetStatusBarColor(0, 1, 0)',
       'end',
       '',
     ].join('\n');
 
-    const res = await autofixSource(src, 'DescBar.lua', api, { strict: true });
-    expect(res.afterCount).toBe(0);
-    expect(res.applied[0].strategy).toBe('curve-util-color-curve');
-    expect(res.patchedSource).toContain('__wsl_curve:AddPoint(0, CreateColor(1, 0, 0, 1))');
-    expect(res.patchedSource).toContain('__wsl_curve:AddPoint(20, CreateColor(1, 1, 0, 1))');
-    expect(res.patchedSource).toContain('__wsl_curve:AddPoint(50, CreateColor(0, 1, 0, 1))');
+    const res = await autofixSource(src, 'BadCurve.lua', api, {
+      strict: true,
+      synthesizer: ({ stmtInfo }) => ({
+        start: stmtInfo.stmt.range![0],
+        end: stmtInfo.stmt.range![1],
+        replacement: [
+          'do',
+          '  local __wsl_curve = C_CurveUtil.CreateColorCurve()',
+          '  __wsl_curve:SetType(Enum.LuaCurveType.Step)',
+          '  __wsl_curve:AddPoint(0, CreateColor(1, 0, 0, 1))',
+          '  __wsl_curve:AddPoint(20, CreateColor(0, 1, 0, 1))',
+          '  bar:SetStatusBarColor(__wsl_curve:EvaluateUnpacked(hp))',
+          'end',
+        ].join('\n'),
+        strategy: 'injected-color-curve',
+        summary: 'replaces threshold ladder with crashing EvaluateUnpacked(hp)',
+      }),
+    });
+    expect(res.changed).toBe(false);
+    expect(res.patchedSource).toBe(src);
+    expect(res.applied).toHaveLength(0);
+    expect(res.rejected).toHaveLength(1);
+    expect(res.rejected[0].reason).toBe('introduced-new-findings');
+    expect(res.rejected[0].detail).toContain('WSL006');
   });
 });
 

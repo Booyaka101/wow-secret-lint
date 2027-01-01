@@ -127,6 +127,7 @@ export interface ApiStructureEntry {
 export interface WidgetMethodEntry {
   aspects?: AspectCheck[];
   protected?: boolean;
+  secretArguments?: string | null;
 }
 
 export interface PreconditionEntry {

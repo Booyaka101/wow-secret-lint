@@ -217,6 +217,28 @@ export const ALLOWED_SINKS = new Set([
     'strformat',
     'SetText',
 ]);
+/** Factory calls returning curve objects whose methods check SecretArguments. */
+export const CURVE_FACTORIES = {
+    'C_CurveUtil.CreateColorCurve': 'LuaColorCurveObjectAPI',
+    CreateColorCurve: 'LuaColorCurveObjectAPI',
+    'C_CurveUtil.CreateCurve': 'LuaCurveObjectAPI',
+    CreateCurve: 'LuaCurveObjectAPI',
+};
+/**
+ * Fallback SecretArguments for curve methods on pre-refresh snapshots where
+ * api.widgets omits secretArguments and flat api.functions keys collide across systems.
+ */
+export const CURVE_METHOD_SECRET_ARGUMENTS = {
+    LuaColorCurveObjectAPI: {
+        AddPoint: 'AllowedWhenUntainted',
+        Evaluate: 'AllowedWhenUntainted',
+        EvaluateUnpacked: 'AllowedWhenUntainted',
+    },
+    LuaCurveObjectAPI: {
+        AddPoint: 'AllowedWhenUntainted',
+        Evaluate: 'AllowedWhenUntainted',
+    },
+};
 export const COMBAT_LOG_EVENTS = new Set(['COMBAT_LOG_EVENT', 'COMBAT_LOG_EVENT_UNFILTERED']);
 export const COMBAT_LOG_REPLACEMENT = 'use COMBAT_LOG_EVENT_INTERNAL_UNFILTERED or the C_CombatLog namespace instead';
 const NON_BOOL_TYPES = new Set([

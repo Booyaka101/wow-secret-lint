@@ -60,6 +60,14 @@ describe('imports', () => {
     expect(findings.map((f) => `${f.ruleId}@${f.line}`)).toEqual(['WSL017@2', 'WSL017@3']);
   });
 
+  it('imports curve bindings across files and reports WSL006 on tainted method args', () => {
+    const { exports } = analyzeSource('local _, ns = ...\nns.curve = C_CurveUtil.CreateColorCurve()\n', 'a.lua', api);
+    expect(exports).toEqual([['<ns>.curve', 'LuaColorCurveObjectAPI']]);
+    const src = 'local _, priv = ...\nlocal hp = UnitHealth("target")\npriv.curve:EvaluateUnpacked(hp)\n';
+    const { findings } = analyzeSource(src, 'b.lua', api, { imports: exports, strict: true });
+    expect(findings.map((f) => `${f.ruleId}@${f.line}`)).toEqual(['WSL006@3']);
+  });
+
   it('ignores <ns> entries in a file with no private table, and lets a local shadow a global', () => {
     const src = 'local Glob = CreateFrame("Button")\nGlob:SetScript("OnShow", nil)\nlocal ns = {}\nns.container = {}\nns.container:RegisterEvent("X")\n';
     const { findings } = analyzeSource(src, 'x.lua', api, { imports });
