@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.14.0 - 2027-01-01
+
+### Changed
+
+- **Migrated the entire codebase to strict TypeScript (`strict: true`, `noUnusedLocals`, `noUnusedParameters`, `module: NodeNext`, `target: ES2022`).** Ported all 12 core modules in `src/`, the CLI (`bin/wow-secret-lint.ts`), the `node24` GitHub Action entrypoint (`action/index.ts`), all 4 maintenance/CI scripts (`scripts/*.ts`), and the full test suite (`test/*.test.ts`). Shipped TypeScript declaration files (`dist/src/*.d.ts`) in the npm package via `package.json` `types` and `exports`.
+- **Compiled `dist/` committed for zero-install GitHub Action runs.** Updated `action.yml` (`runs.main: dist/action/index.js`) and CI/publish/refresh workflows, with a `git diff --exit-code dist/` freshness check in CI across Ubuntu and Windows.
+
+### Fixed
+
+- Hardened flag parsing in `action/index.ts` and `bin/wow-secret-lint.ts` so missing option values, blank `--max-warnings=`, and prefix-colliding unknown options (such as `--formatter`) fail cleanly with exit code 2 instead of silently coercing or misparsing.
+- Guarded missing `--out` argument in `scripts/forever-presence.ts` and normalized `process.argv[1]` resolution in `scripts/guard-refresh.ts` and `scripts/forever-presence.ts`.
+
 ## 1.13.1 - 2026-12-27
 
 ### Changed

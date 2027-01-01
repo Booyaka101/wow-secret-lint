@@ -18,10 +18,10 @@
       <img alt="GITHUB ACTION" src=".github/assets/btn-2-light.svg" height="34">
     </picture>
   </a>&nbsp;
-  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.13.1">
+  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.14.0">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg">
-      <img alt="RELEASE v1.13.1" src=".github/assets/btn-3-light.svg" height="34">
+      <img alt="RELEASE v1.14.0" src=".github/assets/btn-3-light.svg" height="34">
     </picture>
   </a>
 </p>
@@ -29,7 +29,7 @@
 <p align="center">
   <a href="https://github.com/Booyaka101/wow-secret-lint/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/wow-secret-lint/ci.yml?branch=main&style=flat-square&label=CI&labelColor=181816&color=1f6f4a"></a>
   <a href="https://www.npmjs.com/package/wow-secret-lint"><img alt="npm" src="https://img.shields.io/npm/v/wow-secret-lint?style=flat-square&label=npm&labelColor=181816&color=c24d2c"></a>
-  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.13.0"><img alt="Release" src="https://img.shields.io/github/v/release/Booyaka101/wow-secret-lint?style=flat-square&label=release&labelColor=181816&color=5c5a54"></a>
+  <a href="https://github.com/Booyaka101/wow-secret-lint/releases/tag/v1.14.0"><img alt="Release" src="https://img.shields.io/github/v/release/Booyaka101/wow-secret-lint?style=flat-square&label=release&labelColor=181816&color=5c5a54"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-5c5a54?style=flat-square&labelColor=181816"></a>
   <a href="package.json"><img alt="Node" src="https://img.shields.io/badge/node-%3E%3D20-5c5a54?style=flat-square&labelColor=181816"></a>
 </p>
@@ -774,7 +774,7 @@ The 12.1 aura and identity secrecy is deliberately **not** part of the snapshot:
 npm test
 ```
 
-396 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, verified `--fix` / `--fix-dry-run` guard synthesis, `C_CurveUtil` rewrites, and closed-loop rejection guardrails (`test/autofix.test.ts`), 2-pass `.toc` cross-file taint summaries (`test/toc-taint.test.ts`), `--probe-matrix` ingestion (`test/probe-matrix.test.ts`), one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the 12.1.7 `C_Intl` allowlist and `WSL024` GUID parsing specs (`test/patch1217.test.ts`, `test/fixtures/worked-example-1217/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
+401 tests. The suite covers every rule, the guard forms, the permitted-operations negative cases, the three reporters, the CLI surface, verified `--fix` / `--fix-dry-run` guard synthesis, `C_CurveUtil` rewrites, and closed-loop rejection guardrails (`test/autofix.test.ts`), 2-pass `.toc` cross-file taint summaries (`test/toc-taint.test.ts`), `--probe-matrix` ingestion (`test/probe-matrix.test.ts`), one violating and one clean fixture per 12.1 and 12.1.5 rule (`test/fixtures/rules-121/`, `test/fixtures/rules-1215/`), the `C_Intl` worked example (`test/fixtures/worked-example-intl/`), the 12.1.7 `C_Intl` allowlist and `WSL024` GUID parsing specs (`test/patch1217.test.ts`, `test/fixtures/worked-example-1217/`), the refresh guard run against throwaway git repos, recorded baselines proving `--patch=12.0` reproduces the v1.2.0 output and `--patch=12.1` the v1.4.2 output byte for byte over the whole fixture corpus (`test/fixtures/patch/`), a six-file addon exercising widget typing across files in load order (`test/fixtures/cross-file/`), the `--baseline` round trip, and eight regression fixtures reconstructed from real shipped traces:
 
 | Fixture | Issue |
 | --- | --- |
