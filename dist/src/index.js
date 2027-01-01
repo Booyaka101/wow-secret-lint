@@ -5,6 +5,7 @@ import { relative, resolve, dirname, join } from 'node:path';
 import { analyzeAst, analyzeXml, parseLua } from './analyze.js';
 import { autofixSource, createSimVerifier } from './autofix.js';
 import { loadSnapshot } from './apidata.js';
+import { errorCode, errorMessage } from './errors.js';
 import { loadProbeMatrix, applyProbeMatrix } from './probe-matrix.js';
 import { joinTaint, solveSummaries } from './summaries.js';
 import { findTocFilesDeep, parseToc, resolveTocFiles, collectLuaFiles, isRetailToc, isForeverOnly, mainlineInterface, toPosix, } from './toc.js';
@@ -21,12 +22,6 @@ export { parseToc, findTocFiles, findTocFilesDeep, isRetailToc, isForeverInterfa
 export { foreverHas, foreverClient, foreverSource } from './forever.js';
 export { buildBaseline, applyBaseline, applyBaselineFile, readBaseline, writeBaseline } from './baseline.js';
 export const VERSION = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'package.json'), 'utf8')).version;
-function errorCode(err) {
-    return typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : undefined;
-}
-function errorMessage(err) {
-    return err instanceof Error ? err.message : String(err);
-}
 async function prepareTarget(target, options = {}, { ranges = false } = {}) {
     const cwd = options.cwd ?? process.cwd();
     const game = options.game ?? 'retail';

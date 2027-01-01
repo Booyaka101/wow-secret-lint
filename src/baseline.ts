@@ -6,20 +6,13 @@
 // findings that grows a third reports the third.
 
 import { readFile, writeFile } from 'node:fs/promises';
+import { errorCode, errorMessage } from './errors.js';
 import type { BaselineEntry, BaselineFile, Finding, LintResult } from './types.js';
 
 export const BASELINE_VERSION = 1;
 
 function keyOf(f: Pick<BaselineEntry, 'file' | 'ruleId' | 'message'>): string {
   return `${f.file}\0${f.ruleId}\0${f.message}`;
-}
-
-function errorCode(err: unknown): string | undefined {
-  return typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined;
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** The on-disk shape of a baseline for `result`, sorted so two recordings diff cleanly. */

@@ -5,6 +5,7 @@
 // without mutating the cached vendored snapshot.
 
 import { readFile } from 'node:fs/promises';
+import { errorMessage } from './errors.js';
 import type {
   ApiFunctionEntry,
   ApiReturnSpec,
@@ -52,10 +53,6 @@ export interface AppliedProbeMatrix {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /**

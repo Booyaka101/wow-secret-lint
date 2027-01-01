@@ -7,6 +7,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import type { Dirent } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep, posix } from 'node:path';
+import { errorCode, errorMessage } from './errors.js';
 
 export interface ParsedToc {
   path: string;
@@ -25,14 +26,6 @@ export interface ResolvedTocFiles {
   resolved: ResolvedFile[];
   missing: string[];
   xml: string[];
-}
-
-function errorCode(err: unknown): string | undefined {
-  return typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined;
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** Find .toc files in a directory. Returns absolute paths. */

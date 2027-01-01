@@ -4,12 +4,10 @@
 // C_Secrets / issecretvalue() truth data can override or augment static API annotations
 // without mutating the cached vendored snapshot.
 import { readFile } from 'node:fs/promises';
+import { errorMessage } from './errors.js';
 export const PROBE_SCHEMA_VERSION = 1;
 function isRecord(v) {
     return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-function errorMessage(err) {
-    return err instanceof Error ? err.message : String(err);
 }
 /**
  * Validate and normalize a parsed probe-matrix payload.

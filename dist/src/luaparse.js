@@ -5,13 +5,18 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PACKAGE_ROOT } from './root.js';
+function unwrap(imported) {
+    const candidate = imported.default ?? imported;
+    if (!candidate || typeof candidate.parse !== 'function') {
+        throw new Error('luaparse module does not export a parse() function');
+    }
+    return candidate;
+}
 let mod;
 try {
-    const pkg = (await import('luaparse'));
-    mod = pkg.default;
+    mod = unwrap((await import('luaparse')));
 }
 catch {
-    const vendored = (await import(pathToFileURL(join(PACKAGE_ROOT, 'vendor', 'luaparse.cjs')).href));
-    mod = vendored.default;
+    mod = unwrap((await import(pathToFileURL(join(PACKAGE_ROOT, 'vendor', 'luaparse.cjs')).href)));
 }
 export default mod;

@@ -6,6 +6,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import luaparse from './luaparse.js';
+import { errorMessage } from './errors.js';
 import { PACKAGE_ROOT } from './root.js';
 export const SNAPSHOT_PATH = join(PACKAGE_ROOT, 'data', 'api-snapshot.json');
 const REPO = 'Gethe/wow-ui-source';
@@ -20,9 +21,6 @@ function isRecord(v) {
 }
 function hasRef(v) {
     return isRecord(v) && typeof v.__ref === 'string';
-}
-function errorMessage(err) {
-    return err instanceof Error ? err.message : String(err);
 }
 /** A function-level key that makes the return value secret under some runtime condition. */
 export function isConditionalKey(key) {

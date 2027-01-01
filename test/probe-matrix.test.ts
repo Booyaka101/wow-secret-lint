@@ -1,11 +1,9 @@
 // Empirical probe-matrix ingestion tests (consuming WhyHidden /whh probe export JSON).
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { lint, parseProbeMatrix, summarizeProbeMatrix, applyProbeMatrix, loadSnapshot } from '../src/index.js';
 import type { Finding } from '../src/types.js';
 import { runCli } from './helpers.js';

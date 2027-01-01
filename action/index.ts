@@ -9,6 +9,7 @@ import { lintPaths, VERSION } from '../src/index.js';
 import { format, FORMATS, counts } from '../src/report.js';
 import { RULE_IDS, PATCHES, DEFAULT_PATCH, patchList } from '../src/rules.js';
 import { applyBaselineFile } from '../src/baseline.js';
+import { errorMessage } from '../src/errors.js';
 import { PACKAGE_ROOT } from '../src/root.js';
 import type { ConditionalMode, GameMode, LintOptions, LintResult } from '../src/types.js';
 
@@ -43,10 +44,6 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 const paths = splitArgs(input('path', '.'));
 const extra = splitArgs(input('args', ''));
 const fmt = input('format', 'github');
@@ -79,7 +76,13 @@ for (let i = 0; i < extra.length; i++) {
   const a = extra[i];
   const eq = a.indexOf('=');
   const key = eq === -1 ? a : a.slice(0, eq);
-  const val = (): string => (eq === -1 ? (extra[++i] ?? '') : a.slice(eq + 1));
+  const val = (): string => {
+    if (eq !== -1) return a.slice(eq + 1);
+    i += 1;
+    const next = extra[i];
+    if (next === undefined) fail(`${key} needs a value`);
+    return next;
+  };
   switch (key) {
     case '--strict':
       options.strict = true;
@@ -103,9 +106,11 @@ for (let i = 0; i < extra.length; i++) {
     case '--access-guard':
       options.accessGuards.push(...val().split(',').map((s) => s.trim()).filter(Boolean));
       break;
-    case '--max-warnings':
-      maxWarnings = Number(val());
+    case '--max-warnings': {
+      const raw = val().trim();
+      maxWarnings = raw === '' ? Number.NaN : Number(raw);
       break;
+    }
     case '--snapshot':
       options.snapshotPath = val();
       break;

@@ -5,12 +5,7 @@
 // treat as comments.
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep, posix } from 'node:path';
-function errorCode(err) {
-    return typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : undefined;
-}
-function errorMessage(err) {
-    return err instanceof Error ? err.message : String(err);
-}
+import { errorCode, errorMessage } from './errors.js';
 /** Find .toc files in a directory. Returns absolute paths. */
 export async function findTocFiles(dir) {
     let entries;

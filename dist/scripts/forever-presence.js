@@ -32,9 +32,13 @@ export function buildPresence(scan, { generated = new Date().toISOString() } = {
         namespaces,
     };
 }
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     const args = process.argv.slice(2);
     const outFlag = args.indexOf('--out');
+    if (outFlag !== -1 && !args[outFlag + 1]) {
+        console.error('usage: node dist/scripts/forever-presence.js <forever_api.json> [--out <path>]');
+        process.exit(2);
+    }
     const out = outFlag === -1 ? DEFAULT_OUT : resolve(args[outFlag + 1]);
     const outValue = outFlag === -1 ? -1 : outFlag + 1;
     const input = args.find((a, i) => !a.startsWith('--') && i !== outValue);

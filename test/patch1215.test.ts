@@ -2,7 +2,6 @@
 // prove --patch=12.0 and --patch=12.1 still produce v1.4.2's output byte for byte.
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { spawn } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

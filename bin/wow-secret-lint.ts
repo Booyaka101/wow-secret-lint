@@ -8,6 +8,7 @@ import { autofixPaths, lintPaths, VERSION } from '../src/index.js';
 import { format, FORMATS, counts } from '../src/report.js';
 import { refreshSnapshot, writeSnapshot, loadSnapshot, SNAPSHOT_PATH, DEFAULT_REF } from '../src/apidata.js';
 import { applyBaselineFile, writeBaseline } from '../src/baseline.js';
+import { errorMessage } from '../src/errors.js';
 import { RULES, RULE_IDS, PATCHES, DEFAULT_PATCH, patchList, patchAtLeast } from '../src/rules.js';
 import type { ApiSnapshot, ConditionalMode, GameMode, LintOptions, LintResult } from '../src/types.js';
 
@@ -71,8 +72,8 @@ function fail(message: string, code = 2): never {
   process.exit(code);
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+function matchesFlag(arg: string, flag: string): boolean {
+  return arg === flag || arg.startsWith(`${flag}=`);
 }
 
 interface CliOptions {
@@ -149,20 +150,23 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg === '--strict') opts.strict = true;
     else if (arg === '--fix') opts.fix = true;
     else if (arg === '--fix-dry-run') opts.fixDryRun = true;
-    else if (arg.startsWith('--verify-sim')) opts.verifySim = value(arg);
-    else if (arg.startsWith('--format')) opts.format = value(arg);
-    else if (arg.startsWith('--game')) opts.game = value(arg);
-    else if (arg.startsWith('--patch')) opts.patch = value(arg);
-    else if (arg.startsWith('--conditional')) opts.conditional = value(arg);
-    else if (arg.startsWith('--secret-guard')) opts.secretGuards.push(...value(arg).split(',').map((s) => s.trim()).filter(Boolean));
-    else if (arg.startsWith('--access-guard')) opts.accessGuards.push(...value(arg).split(',').map((s) => s.trim()).filter(Boolean));
-    else if (arg.startsWith('--disable')) opts.disable = value(arg).split(',').map((s) => s.trim()).filter(Boolean);
-    else if (arg.startsWith('--max-warnings')) opts.maxWarnings = Number(value(arg));
-    else if (arg.startsWith('--write-baseline')) opts.writeBaseline = value(arg);
-    else if (arg.startsWith('--baseline')) opts.baseline = value(arg);
-    else if (arg.startsWith('--refresh-ref')) opts.refreshRef = value(arg);
-    else if (arg.startsWith('--probe-matrix')) opts.probeMatrix = value(arg);
-    else if (arg.startsWith('--snapshot')) opts.snapshot = value(arg);
+    else if (matchesFlag(arg, '--verify-sim')) opts.verifySim = value(arg);
+    else if (matchesFlag(arg, '--format')) opts.format = value(arg);
+    else if (matchesFlag(arg, '--game')) opts.game = value(arg);
+    else if (matchesFlag(arg, '--patch')) opts.patch = value(arg);
+    else if (matchesFlag(arg, '--conditional')) opts.conditional = value(arg);
+    else if (matchesFlag(arg, '--secret-guard')) opts.secretGuards.push(...value(arg).split(',').map((s) => s.trim()).filter(Boolean));
+    else if (matchesFlag(arg, '--access-guard')) opts.accessGuards.push(...value(arg).split(',').map((s) => s.trim()).filter(Boolean));
+    else if (matchesFlag(arg, '--disable')) opts.disable = value(arg).split(',').map((s) => s.trim()).filter(Boolean);
+    else if (matchesFlag(arg, '--max-warnings')) {
+      const raw = value(arg).trim();
+      opts.maxWarnings = raw === '' ? Number.NaN : Number(raw);
+    }
+    else if (matchesFlag(arg, '--write-baseline')) opts.writeBaseline = value(arg);
+    else if (matchesFlag(arg, '--baseline')) opts.baseline = value(arg);
+    else if (matchesFlag(arg, '--refresh-ref')) opts.refreshRef = value(arg);
+    else if (matchesFlag(arg, '--probe-matrix')) opts.probeMatrix = value(arg);
+    else if (matchesFlag(arg, '--snapshot')) opts.snapshot = value(arg);
     else if (arg.startsWith('-')) throw new Error(`unknown option "${arg}"`);
     else opts.paths.push(arg);
   }

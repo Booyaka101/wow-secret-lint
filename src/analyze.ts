@@ -9,7 +9,6 @@ import type {
   LuaExpression,
   LuaFunctionDeclaration,
   LuaIfStatement,
-  LuaIndexExpression,
   LuaLocalStatement,
   LuaMemberExpression,
   LuaNode,

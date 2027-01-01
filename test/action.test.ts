@@ -71,4 +71,14 @@ describe('GitHub Action entrypoint (dist/action/index.js)', () => {
     expect(badFmt.code).toBe(2);
     expect(badFmt.stdout).toContain('::error::unknown format "xml"');
   });
+
+  it('exits 2 on missing option values or blank --max-warnings', () => {
+    const missingVal = runAction({ path: 'test/fixtures/clean', args: '--conditional' });
+    expect(missingVal.code).toBe(2);
+    expect(missingVal.stdout).toContain('::error::--conditional needs a value');
+
+    const emptyMax = runAction({ path: 'test/fixtures/clean', args: '--max-warnings=' });
+    expect(emptyMax.code).toBe(2);
+    expect(emptyMax.stdout).toContain('::error::--max-warnings needs a number');
+  });
 });

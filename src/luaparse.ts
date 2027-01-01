@@ -8,15 +8,21 @@ import { pathToFileURL } from 'node:url';
 import type { LuaParserModule } from './lua-ast.js';
 import { PACKAGE_ROOT } from './root.js';
 
+type LuaparseImport = { default?: LuaParserModule } & Partial<LuaParserModule>;
+
+function unwrap(imported: LuaparseImport): LuaParserModule {
+  const candidate = imported.default ?? imported;
+  if (!candidate || typeof candidate.parse !== 'function') {
+    throw new Error('luaparse module does not export a parse() function');
+  }
+  return candidate as LuaParserModule;
+}
+
 let mod: LuaParserModule;
 try {
-  const pkg = (await import('luaparse')) as { default: LuaParserModule };
-  mod = pkg.default;
+  mod = unwrap((await import('luaparse')) as LuaparseImport);
 } catch {
-  const vendored = (await import(pathToFileURL(join(PACKAGE_ROOT, 'vendor', 'luaparse.cjs')).href)) as {
-    default: LuaParserModule;
-  };
-  mod = vendored.default;
+  mod = unwrap((await import(pathToFileURL(join(PACKAGE_ROOT, 'vendor', 'luaparse.cjs')).href)) as LuaparseImport);
 }
 
 export default mod;

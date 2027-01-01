@@ -7,6 +7,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import luaparse from './luaparse.js';
+import { errorMessage } from './errors.js';
 import type { LuaChunk, LuaExpression, LuaMemberExpression } from './lua-ast.js';
 import { PACKAGE_ROOT } from './root.js';
 import type {
@@ -100,10 +101,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function hasRef(v: unknown): v is LuaRef {
   return isRecord(v) && typeof v.__ref === 'string';
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** A function-level key that makes the return value secret under some runtime condition. */

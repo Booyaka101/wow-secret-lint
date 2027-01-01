@@ -57,7 +57,7 @@ export function guardRefresh(path, cwd = process.cwd(), against = null) {
         return revert('unchanged');
     return { ...result, reverted: false, reason: null };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     let path = 'data/api-snapshot.json';
     let against = null;
     const args = process.argv.slice(2);

@@ -1,11 +1,9 @@
 // The 12.1.7 rule surface: C_Intl secret allowlist vs blocked APIs, and WSL024 GUID realm/server parsing.
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { analyzeSource, lint } from '../src/index.js';
 import { loadSnapshot } from '../src/apidata.js';
 import {

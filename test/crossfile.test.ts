@@ -2,9 +2,7 @@
 // .toc load order, through globals and through the addon's private table.
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { spawn } from 'node:child_process';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { analyzeSource } from '../src/analyze.js';
 import { loadSnapshot } from '../src/apidata.js';
 import { lint } from '../src/index.js';

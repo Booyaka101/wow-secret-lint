@@ -5,15 +5,10 @@
 // move when code above them changes. Each key carries a count so a file with two identical
 // findings that grows a third reports the third.
 import { readFile, writeFile } from 'node:fs/promises';
+import { errorCode, errorMessage } from './errors.js';
 export const BASELINE_VERSION = 1;
 function keyOf(f) {
     return `${f.file}\0${f.ruleId}\0${f.message}`;
-}
-function errorCode(err) {
-    return typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : undefined;
-}
-function errorMessage(err) {
-    return err instanceof Error ? err.message : String(err);
 }
 /** The on-disk shape of a baseline for `result`, sorted so two recordings diff cleanly. */
 export function buildBaseline(result) {

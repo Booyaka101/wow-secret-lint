@@ -152,6 +152,14 @@ describe('cli', () => {
     const r = await run(['--nope', 'test/fixtures/clean']);
     expect(r.stderr).toMatch(/unknown option "--nope"/);
     expect(r.code).toBe(2);
+
+    const prefixCollision = await run(['--formatter', 'test/fixtures/clean']);
+    expect(prefixCollision.stderr).toMatch(/unknown option "--formatter"/);
+    expect(prefixCollision.code).toBe(2);
+
+    const blankMax = await run(['--max-warnings=', 'test/fixtures/clean']);
+    expect(blankMax.stderr).toMatch(/--max-warnings needs a number/);
+    expect(blankMax.code).toBe(2);
   });
 
   it('fails clearly on an unknown format', async () => {

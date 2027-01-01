@@ -7,6 +7,7 @@ import { autofixPaths, lintPaths, VERSION } from '../src/index.js';
 import { format, FORMATS, counts } from '../src/report.js';
 import { refreshSnapshot, writeSnapshot, loadSnapshot, SNAPSHOT_PATH, DEFAULT_REF } from '../src/apidata.js';
 import { applyBaselineFile, writeBaseline } from '../src/baseline.js';
+import { errorMessage } from '../src/errors.js';
 import { RULES, RULE_IDS, PATCHES, DEFAULT_PATCH, patchList, patchAtLeast } from '../src/rules.js';
 const USAGE = `wow-secret-lint ${VERSION}
 Static analysis for World of Warcraft retail addons: finds Secret Value violations
@@ -66,8 +67,8 @@ function fail(message, code = 2) {
     process.stderr.write(`wow-secret-lint: ${message}\n`);
     process.exit(code);
 }
-function errorMessage(err) {
-    return err instanceof Error ? err.message : String(err);
+function matchesFlag(arg, flag) {
+    return arg === flag || arg.startsWith(`${flag}=`);
 }
 function parseArgs(argv) {
     const opts = {
@@ -127,33 +128,35 @@ function parseArgs(argv) {
             opts.fix = true;
         else if (arg === '--fix-dry-run')
             opts.fixDryRun = true;
-        else if (arg.startsWith('--verify-sim'))
+        else if (matchesFlag(arg, '--verify-sim'))
             opts.verifySim = value(arg);
-        else if (arg.startsWith('--format'))
+        else if (matchesFlag(arg, '--format'))
             opts.format = value(arg);
-        else if (arg.startsWith('--game'))
+        else if (matchesFlag(arg, '--game'))
             opts.game = value(arg);
-        else if (arg.startsWith('--patch'))
+        else if (matchesFlag(arg, '--patch'))
             opts.patch = value(arg);
-        else if (arg.startsWith('--conditional'))
+        else if (matchesFlag(arg, '--conditional'))
             opts.conditional = value(arg);
-        else if (arg.startsWith('--secret-guard'))
+        else if (matchesFlag(arg, '--secret-guard'))
             opts.secretGuards.push(...value(arg).split(',').map((s) => s.trim()).filter(Boolean));
-        else if (arg.startsWith('--access-guard'))
+        else if (matchesFlag(arg, '--access-guard'))
             opts.accessGuards.push(...value(arg).split(',').map((s) => s.trim()).filter(Boolean));
-        else if (arg.startsWith('--disable'))
+        else if (matchesFlag(arg, '--disable'))
             opts.disable = value(arg).split(',').map((s) => s.trim()).filter(Boolean);
-        else if (arg.startsWith('--max-warnings'))
-            opts.maxWarnings = Number(value(arg));
-        else if (arg.startsWith('--write-baseline'))
+        else if (matchesFlag(arg, '--max-warnings')) {
+            const raw = value(arg).trim();
+            opts.maxWarnings = raw === '' ? Number.NaN : Number(raw);
+        }
+        else if (matchesFlag(arg, '--write-baseline'))
             opts.writeBaseline = value(arg);
-        else if (arg.startsWith('--baseline'))
+        else if (matchesFlag(arg, '--baseline'))
             opts.baseline = value(arg);
-        else if (arg.startsWith('--refresh-ref'))
+        else if (matchesFlag(arg, '--refresh-ref'))
             opts.refreshRef = value(arg);
-        else if (arg.startsWith('--probe-matrix'))
+        else if (matchesFlag(arg, '--probe-matrix'))
             opts.probeMatrix = value(arg);
-        else if (arg.startsWith('--snapshot'))
+        else if (matchesFlag(arg, '--snapshot'))
             opts.snapshot = value(arg);
         else if (arg.startsWith('-'))
             throw new Error(`unknown option "${arg}"`);

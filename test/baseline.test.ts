@@ -1,14 +1,12 @@
 // --baseline / --write-baseline: gate CI on new findings only.
 
 import { describe, it, expect } from 'vitest';
-import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { buildBaseline, applyBaseline, readBaseline, BASELINE_VERSION } from '../src/baseline.js';
 import type { BaselineFile, Finding, RuleId } from '../src/types.js';
-import { ROOT, runCli as run } from './helpers.js';
+import { runCli as run } from './helpers.js';
 
 const EVERY = join('test', 'fixtures', 'rules', 'every-rule.lua');
 

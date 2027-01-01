@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { relative, resolve, dirname, join } from 'node:path';
-import { analyzeSource, analyzeAst, analyzeXml, parseLua } from './analyze.js';
-import { autofixSource, buildUnifiedDiff, createSimVerifier, FIXABLE_RULES } from './autofix.js';
+import { analyzeAst, analyzeXml, parseLua } from './analyze.js';
+import { autofixSource, createSimVerifier } from './autofix.js';
 import { loadSnapshot } from './apidata.js';
+import { errorCode, errorMessage } from './errors.js';
 import { loadProbeMatrix, applyProbeMatrix } from './probe-matrix.js';
 import { joinTaint, solveSummaries } from './summaries.js';
 import {
@@ -51,14 +52,6 @@ export type * from './types.js';
 export const VERSION: string = (
   JSON.parse(readFileSync(join(PACKAGE_ROOT, 'package.json'), 'utf8')) as { version: string }
 ).version;
-
-function errorCode(err: unknown): string | undefined {
-  return typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined;
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 interface ParsedLuaFile {
   file: ResolvedFile;

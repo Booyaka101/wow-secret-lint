@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import {
   analyzeSource,
   autofix,
@@ -13,7 +11,7 @@ import {
   loadSnapshot,
 } from '../src/index.js';
 import type { ApiSnapshot } from '../src/types.js';
-import { ROOT, runCli } from './helpers.js';
+import { runCli } from './helpers.js';
 
 let api: ApiSnapshot;
 beforeAll(async () => {

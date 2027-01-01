@@ -240,7 +240,7 @@ describe('builds within one patch, against a real throwaway git repo', () => {
   // judge live against the kept tag refresh, not HEAD, or a later 12.1.0 build would compare
   // against 12.1.5 69594, lose, and take the kept 69952 refresh down with it.
   it('judges a second refresh against the copy taken before it, and restores that copy', () => {
-    const { dir, run } = commitSnapshot(VENDORED);
+    const { dir } = commitSnapshot(VENDORED);
     const tagRefresh = JSON.stringify({ ...VENDORED, generated: 'tag', build: 69952, functionCount: 10242 });
     writeFileSync(join(dir, 'snap.json'), tagRefresh);
     expect(guardRefresh('snap.json', dir)).toMatchObject({ reverted: false });

@@ -1,7 +1,6 @@
 // The 12.1 rule surface: WSL012-WSL017 plus the --patch flag that gates it.
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
