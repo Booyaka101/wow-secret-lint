@@ -23,9 +23,10 @@ jobs:
         with:
           node-version: 20
       - run: npm ci
+      - run: npm run build
       # The mirror tags a new patch before it moves `live`, and moves that tag forward across
       # PTR builds. So with no ref given, rebuild from the vendored snapshot's own tag first,
-      # then from live, each judged by guard-refresh.mjs against what came before it. A later
+      # then from live, each judged by guard-refresh.ts against what came before it. A later
       # build of the vendored patch is kept; an older patch or build is dropped.
       - name: Refresh from the vendored patch tag
         if: ${{ !inputs.ref }}
@@ -33,8 +34,8 @@ jobs:
           tag=$(node -p "require('./data/api-snapshot.json').ref ?? ''")
           if [[ ! "$tag" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
             echo "vendored ref '$tag' is not a patch tag; skipping"
-          elif node bin/wow-secret-lint.mjs --refresh --refresh-ref="$tag"; then
-            node scripts/guard-refresh.mjs
+          elif node dist/bin/wow-secret-lint.js --refresh --refresh-ref="$tag"; then
+            node dist/scripts/guard-refresh.js
           else
             echo "::warning::could not rebuild from wow-ui-source@$tag; keeping the vendored snapshot"
             git checkout -- data/api-snapshot.json
@@ -45,8 +46,8 @@ jobs:
           ASKED: ${{ inputs.ref }}
         run: |
           cp data/api-snapshot.json "$RUNNER_TEMP/before.json"
-          if node bin/wow-secret-lint.mjs --refresh --refresh-ref="$REF"; then
-            node scripts/guard-refresh.mjs data/api-snapshot.json --against="$RUNNER_TEMP/before.json"
+          if node dist/bin/wow-secret-lint.js --refresh --refresh-ref="$REF"; then
+            node dist/scripts/guard-refresh.js data/api-snapshot.json --against="$RUNNER_TEMP/before.json"
           elif [ -n "$ASKED" ]; then
             exit 1
           else

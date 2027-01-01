@@ -40,6 +40,8 @@ jobs:
           node --version
           npm --version
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
       - run: npm test
       - name: Refuse to publish a version that is already on the registry
         run: |
